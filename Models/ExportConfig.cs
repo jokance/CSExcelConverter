@@ -10,7 +10,8 @@ namespace CSExcelConverter.Models
     public enum ExportMode
     {
         Dict,
-        Const
+        Const,
+        MulDict
     }
 
     public class ExportConfig

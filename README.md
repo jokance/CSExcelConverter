@@ -1,12 +1,13 @@
 # C# Excel导出工具
 
-这是一个功能强大的Excel配置文件导出工具，支持将Excel数据转换为高效的C#代码，包含字典映射、常量定义等多种格式。
+这是一个功能强大的Excel配置文件导出工具，支持将Excel数据转换为高效的C#代码，包含字典映射、嵌套字典映射、常量定义等多种格式。
 
 ## 功能特性
 
 ### 核心功能
 - **Dict模式**：将Excel数据导出为C#字典结构
 - **Const模式**：将Excel数据导出为C#常量定义
+- **MulDict模式**：将Excel数据导出为嵌套字典结构（多层键值映射）
 - **多端支持**：分别导出到客户端(c)、服务端(s)或两者(cs)
 - **字段常量优化**：自动生成字段名常量，减少内存占用
 - **空值跳过**：自动跳过空值字段，生成更简洁的代码
@@ -44,8 +45,8 @@
 | 列 | 说明 | 示例 |
 |---|---|---|
 | 第1列 | 导出端 | c(客户端), s(服务端), cs(两者) |
-| 第2列 | 导出模式 | dict, const |
-| 第3列 | Sheet映射 | camera=CAMERA,item=ITEM (dict模式)<br>constants (const模式) |
+| 第2列 | 导出模式 | dict, const, mul_dict |
+| 第3列 | Sheet映射 | camera=CAMERA,item=ITEM (dict模式)<br>constants (const模式)<br>monsterdata=MONSTER_DATA (mul_dict模式) |
 | 第4列 | 输出文件名 | Config.cs |
 | 第5列 | 额外参数 | (预留) |
 
@@ -73,6 +74,29 @@
 | 第2列 | 导出端 | cs |
 | 第3列 | 数据类型 | int |
 | 第4列 | 常量值 | 100 |
+
+### MulDict模式工作表格式
+
+MulDict模式用于创建嵌套字典结构，其中第一列作为主键，第二列作为子键：
+
+| 行 | 说明 | 示例 |
+|---|---|---|
+| 第1行 | 说明文字 | 怪物ID, 等级, 名称, 血量, 伤害 |
+| 第2行 | 字段名 | monsterId, level, name, health, damage |
+| 第3行 | 数据类型 | int, int, string, int, int |
+| 第4行 | 导出端 | cs, cs, c, cs, c |
+| 第5行+ | 数据行 | 1, 1, "哥布林", 50, 10 |
+
+**关键特点**：
+- **第一列（主键）**：作为外层字典的键值
+- **第二列（子键）**：作为内层字典的键值
+- **其余列**：作为最内层字典的数据字段
+- **嵌套结构**：生成 `Dictionary<主键类型, Dictionary<子键类型, Dictionary<string, object>>>`
+
+**使用场景**：
+- 游戏怪物数据：`MONSTER_DATA[怪物ID][等级]`
+- 物品升级数据：`ITEM_UPGRADE[物品ID][等级]`
+- 技能配置数据：`SKILL_CONFIG[技能ID][等级]`
 
 ## 使用方法
 
@@ -188,6 +212,78 @@ namespace GameConfig
 }
 ```
 
+### MulDict模式输出示例
+```csharp
+using System.Collections.Generic;
+
+namespace GameConfig
+{
+    public static class MonsterData
+    {
+        // 字段名常量
+        public const string NAME = "name";
+        public const string HEALTH = "health";
+        public const string DAMAGE = "damage";
+        
+        public static readonly Dictionary<int, Dictionary<int, Dictionary<string, object>>> MONSTER_DATA = new()
+        {
+            [1] = new Dictionary<int, Dictionary<string, object>>
+            {
+                [1] = new Dictionary<string, object>
+                {
+                    [NAME] = "哥布林",
+                    [HEALTH] = 50,
+                    [DAMAGE] = 10,
+                },
+                [5] = new Dictionary<string, object>
+                {
+                    [NAME] = "哥布林战士",
+                    [HEALTH] = 120,
+                    [DAMAGE] = 25,
+                },
+                [10] = new Dictionary<string, object>
+                {
+                    [NAME] = "哥布林精英",
+                    [HEALTH] = 250,
+                    [DAMAGE] = 45,
+                },
+            },
+            [2] = new Dictionary<int, Dictionary<string, object>>
+            {
+                [1] = new Dictionary<string, object>
+                {
+                    [NAME] = "兽人",
+                    [HEALTH] = 80,
+                    [DAMAGE] = 15,
+                },
+                [5] = new Dictionary<string, object>
+                {
+                    [NAME] = "兽人狂战士",
+                    [HEALTH] = 180,
+                    [DAMAGE] = 35,
+                },
+            },
+        };
+    }
+}
+```
+
+**使用方式**：
+```csharp
+// 访问1号怪物5级的数据
+var goblinLevel5 = MonsterData.MONSTER_DATA[1][5];
+string name = (string)goblinLevel5[MonsterData.NAME];     // "哥布林战士"
+int health = (int)goblinLevel5[MonsterData.HEALTH];       // 120
+int damage = (int)goblinLevel5[MonsterData.DAMAGE];       // 25
+
+// 检查某个怪物是否存在特定等级
+if (MonsterData.MONSTER_DATA.ContainsKey(1) && 
+    MonsterData.MONSTER_DATA[1].ContainsKey(10))
+{
+    // 处理1号怪物10级数据
+}
+```
+
 ## 数据类型详细说明
 
 ### Bool类型支持
@@ -261,6 +357,11 @@ public const string NAME = "name";
 - **跨平台支持**: Windows, macOS, Linux
 
 ## 更新日志
+
+### v2.1 最新功能
+- ✅ **MulDict模式**：多层嵌套字典支持
+- ✅ 双重键值映射：支持主键+子键的嵌套结构
+- ✅ 复杂数据关系：适用于等级系统、分类数据等场景
 
 ### v2.0 新增功能
 - ✅ 字段常量优化，减少内存占用

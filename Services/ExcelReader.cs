@@ -146,6 +146,57 @@ namespace CSExcelConverter.Services
             return data;
         }
 
+        public Dictionary<object, Dictionary<object, Dictionary<string, object?>>> ReadMulDictData(ExcelWorksheet sheet, List<DictColumn> columns)
+        {
+            var data = new Dictionary<object, Dictionary<object, Dictionary<string, object?>>>();
+            if (sheet.Dimension == null || sheet.Dimension.Rows < 5 || columns.Count < 2)
+                return data;
+
+            var primaryKeyColumn = columns[0];
+            var secondaryKeyColumn = columns[1];
+
+            for (int row = 5; row <= sheet.Dimension.Rows; row++)
+            {
+                var primaryKeyValue = sheet.Cells[row, primaryKeyColumn.ExcelColumnIndex].Text?.Trim();
+                var secondaryKeyValue = sheet.Cells[row, secondaryKeyColumn.ExcelColumnIndex].Text?.Trim();
+
+                if (string.IsNullOrEmpty(primaryKeyValue) || string.IsNullOrEmpty(secondaryKeyValue))
+                    continue;
+
+                var convertedPrimaryKey = ConvertValue(primaryKeyValue, primaryKeyColumn.Type);
+                var convertedSecondaryKey = ConvertValue(secondaryKeyValue, secondaryKeyColumn.Type);
+
+                if (convertedPrimaryKey == null || convertedSecondaryKey == null)
+                    continue;
+
+                var rowData = new Dictionary<string, object?>();
+                bool hasData = false;
+
+                for (int col = 2; col < columns.Count; col++)
+                {
+                    var column = columns[col];
+                    var cellValue = sheet.Cells[row, column.ExcelColumnIndex].Text?.Trim();
+
+                    if (!string.IsNullOrEmpty(cellValue))
+                    {
+                        hasData = true;
+                        rowData[column.Name] = ConvertValue(cellValue, column.Type);
+                    }
+                }
+
+                if (hasData)
+                {
+                    if (!data.ContainsKey(convertedPrimaryKey))
+                    {
+                        data[convertedPrimaryKey] = new Dictionary<object, Dictionary<string, object?>>();
+                    }
+                    data[convertedPrimaryKey][convertedSecondaryKey] = rowData;
+                }
+            }
+
+            return data;
+        }
+
         public List<ConstData> ReadConstData(ExcelWorksheet sheet)
         {
             var constants = new List<ConstData>();
@@ -193,6 +244,7 @@ namespace CSExcelConverter.Services
             {
                 "dict" => ExportMode.Dict,
                 "const" => ExportMode.Const,
+                "mul_dict" => ExportMode.MulDict,
                 _ => ExportMode.Dict
             };
         }

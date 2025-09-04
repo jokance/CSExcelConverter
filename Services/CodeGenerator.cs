@@ -73,6 +73,41 @@ namespace CSExcelConverter.Services
             }
         }
 
+        public void GenerateMulDictCode(string fileName, List<SheetMapping> mappings,
+            Dictionary<string, List<DictColumn>> sheetColumns,
+            Dictionary<string, Dictionary<object, Dictionary<object, Dictionary<string, object?>>>> sheetData,
+            ExportTarget target, string outputPath, string clientDir = "client", string serverDir = "server")
+        {
+            var clientCode = new StringBuilder();
+            var serverCode = new StringBuilder();
+
+            var className = GetClassNameFromFileName(fileName);
+
+            if (target == ExportTarget.Client || target == ExportTarget.Both)
+            {
+                GenerateMulDictCodeForTarget(clientCode, mappings, sheetColumns, sheetData, ExportTarget.Client, className);
+            }
+
+            if (target == ExportTarget.Server || target == ExportTarget.Both)
+            {
+                GenerateMulDictCodeForTarget(serverCode, mappings, sheetColumns, sheetData, ExportTarget.Server, className);
+            }
+
+            if (clientCode.Length > 0)
+            {
+                var clientPath = Path.Combine(outputPath, clientDir, fileName);
+                Directory.CreateDirectory(Path.GetDirectoryName(clientPath)!);
+                File.WriteAllText(clientPath, clientCode.ToString());
+            }
+
+            if (serverCode.Length > 0)
+            {
+                var serverPath = Path.Combine(outputPath, serverDir, fileName);
+                Directory.CreateDirectory(Path.GetDirectoryName(serverPath)!);
+                File.WriteAllText(serverPath, serverCode.ToString());
+            }
+        }
+
         private void GenerateDictCodeForTarget(StringBuilder code, List<SheetMapping> mappings,
             Dictionary<string, List<DictColumn>> sheetColumns,
             Dictionary<string, List<Dictionary<string, object?>>> sheetData,
@@ -157,6 +192,115 @@ namespace CSExcelConverter.Services
 
             code.AppendLine("    }");
             code.AppendLine("}");
+        }
+
+        private void GenerateMulDictCodeForTarget(StringBuilder code, List<SheetMapping> mappings,
+            Dictionary<string, List<DictColumn>> sheetColumns,
+            Dictionary<string, Dictionary<object, Dictionary<object, Dictionary<string, object?>>>> sheetData,
+            ExportTarget targetSide, string className)
+        {
+            code.AppendLine("using System.Collections.Generic;");
+            code.AppendLine();
+            code.AppendLine("namespace GameConfig");
+            code.AppendLine("{");
+            code.AppendLine($"    public static class {className}");
+            code.AppendLine("    {");
+
+            // 生成字段名常量
+            GenerateMulDictFieldConstants(code, mappings, sheetColumns, targetSide);
+            code.AppendLine();
+
+            foreach (var mapping in mappings)
+            {
+                if (!sheetColumns.ContainsKey(mapping.SheetName) ||
+                    !sheetData.ContainsKey(mapping.SheetName))
+                    continue;
+
+                var columns = sheetColumns[mapping.SheetName];
+                var data = sheetData[mapping.SheetName];
+                var variableName = mapping.VariableName ?? mapping.SheetName.ToUpper();
+
+                var filteredColumns = columns.Where(c =>
+                    c.Target == targetSide || c.Target == ExportTarget.Both).ToList();
+
+                if (filteredColumns.Count < 2)
+                    continue;
+
+                var primaryKeyType = GetCSharpType(columns[0].Type);
+                var secondaryKeyType = GetCSharpType(columns[1].Type);
+
+                code.AppendLine($"        public static readonly Dictionary<{primaryKeyType}, Dictionary<{secondaryKeyType}, Dictionary<string, object>>> {variableName} = new()");
+                code.AppendLine("        {");
+
+                foreach (var primaryKvp in data)
+                {
+                    var primaryKey = primaryKvp.Key;
+                    var secondaryData = primaryKvp.Value;
+
+                    code.AppendLine($"            [{FormatValue(primaryKey, columns[0].Type)}] = new Dictionary<{secondaryKeyType}, Dictionary<string, object>>");
+                    code.AppendLine("            {");
+
+                    foreach (var secondaryKvp in secondaryData)
+                    {
+                        var secondaryKey = secondaryKvp.Key;
+                        var rowData = secondaryKvp.Value;
+
+                        code.AppendLine($"                [{FormatValue(secondaryKey, columns[1].Type)}] = new Dictionary<string, object>");
+                        code.AppendLine("                {");
+
+                        foreach (var column in filteredColumns.Skip(2))
+                        {
+                            if (rowData.TryGetValue(column.Name, out var value) && !IsEmptyValue(value))
+                            {
+                                var fieldConstant = GetFieldConstantName(column.Name);
+                                code.AppendLine($"                    [{fieldConstant}] = {FormatValue(value, column.Type)},");
+                            }
+                        }
+
+                        code.AppendLine("                },");
+                    }
+
+                    code.AppendLine("            },");
+                }
+
+                code.AppendLine("        };");
+                code.AppendLine();
+            }
+
+            code.AppendLine("    }");
+            code.AppendLine("}");
+        }
+
+        private void GenerateMulDictFieldConstants(StringBuilder code, List<SheetMapping> mappings,
+            Dictionary<string, List<DictColumn>> sheetColumns, ExportTarget targetSide)
+        {
+            var allFieldNames = new HashSet<string>();
+
+            // 收集所有字段名（跳过前两列：主键和子键）
+            foreach (var mapping in mappings)
+            {
+                if (!sheetColumns.ContainsKey(mapping.SheetName))
+                    continue;
+
+                var columns = sheetColumns[mapping.SheetName];
+                var filteredColumns = columns.Where(c =>
+                    c.Target == targetSide || c.Target == ExportTarget.Both).ToList();
+
+                foreach (var column in filteredColumns.Skip(2)) // 跳过前两列（主键和子键）
+                {
+                    allFieldNames.Add(column.Name);
+                }
+            }
+
+            if (allFieldNames.Any())
+            {
+                code.AppendLine("        // 字段名常量");
+                foreach (var fieldName in allFieldNames.OrderBy(x => x))
+                {
+                    var constantName = GetFieldConstantName(fieldName);
+                    code.AppendLine($"        public const string {constantName} = \"{fieldName}\";");
+                }
+            }
         }
 
         private string GetCSharpType(string type)

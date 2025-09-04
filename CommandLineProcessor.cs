@@ -54,6 +54,10 @@ namespace CSExcelConverter
                     {
                         ProcessConstMode(package, excelReader, codeGenerator, config, mappings, globalConfig);
                     }
+                    else if (config.Mode == ExportMode.MulDict)
+                    {
+                        ProcessMulDictMode(package, excelReader, codeGenerator, config, mappings, globalConfig);
+                    }
                 }
 
                 Console.WriteLine("Excel导出完成!");
@@ -127,6 +131,41 @@ namespace CSExcelConverter
                 codeGenerator.GenerateConstCode(config.FileName, allConstants, config.Target, globalConfig.BaseOutputPath,
                     globalConfig.ClientSubDirectory, globalConfig.ServerSubDirectory);
                 Console.WriteLine($"Const代码已生成: {config.FileName}");
+            }
+        }
+
+        private static void ProcessMulDictMode(ExcelPackage package, ExcelReader excelReader,
+            CodeGenerator codeGenerator, ExportConfig config, List<SheetMapping> mappings, Models.GlobalConfig globalConfig)
+        {
+            var sheetColumns = new Dictionary<string, List<DictColumn>>();
+            var sheetData = new Dictionary<string, Dictionary<object, Dictionary<object, Dictionary<string, object?>>>>();
+
+            foreach (var mapping in mappings)
+            {
+                var sheet = package.Workbook.Worksheets[mapping.SheetName];
+                if (sheet == null)
+                {
+                    Console.WriteLine($"警告: 找不到工作表 '{mapping.SheetName}'");
+                    continue;
+                }
+
+                Console.WriteLine($"读取MulDict工作表: {mapping.SheetName}");
+                
+                var columns = excelReader.ReadDictColumns(sheet);
+                var data = excelReader.ReadMulDictData(sheet, columns);
+                
+                sheetColumns[mapping.SheetName] = columns;
+                sheetData[mapping.SheetName] = data;
+                
+                Console.WriteLine($"  - 列数: {columns.Count}, 主键数: {data.Count}");
+            }
+
+            if (sheetColumns.Any())
+            {
+                codeGenerator.GenerateMulDictCode(config.FileName, mappings, sheetColumns, 
+                    sheetData, config.Target, globalConfig.BaseOutputPath, 
+                    globalConfig.ClientSubDirectory, globalConfig.ServerSubDirectory);
+                Console.WriteLine($"MulDict代码已生成: {config.FileName}");
             }
         }
     }
