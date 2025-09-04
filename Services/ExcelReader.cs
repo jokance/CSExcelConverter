@@ -84,6 +84,7 @@ namespace CSExcelConverter.Services
 
             for (int col = 1; col <= sheet.Dimension.Columns; col++)
             {
+                var descCell = sheet.Cells[1, col].Text?.Trim();
                 var nameCell = sheet.Cells[2, col].Text?.Trim();
                 var typeCell = sheet.Cells[3, col].Text?.Trim();
                 var targetCell = sheet.Cells[4, col].Text?.Trim();
@@ -91,11 +92,16 @@ namespace CSExcelConverter.Services
                 if (string.IsNullOrEmpty(nameCell))
                     break;
 
+                // 跳过第一行以#开头的列
+                if (!string.IsNullOrEmpty(descCell) && descCell.StartsWith("#"))
+                    continue;
+
                 var column = new DictColumn
                 {
                     Name = nameCell,
                     Type = typeCell ?? "string",
-                    Target = ParseExportTarget(targetCell ?? "cs")
+                    Target = ParseExportTarget(targetCell ?? "cs"),
+                    ExcelColumnIndex = col
                 };
 
                 columns.Add(column);
@@ -115,10 +121,10 @@ namespace CSExcelConverter.Services
                 var rowData = new Dictionary<string, object?>();
                 bool hasData = false;
 
-                for (int col = 0; col < columns.Count && col < sheet.Dimension.Columns; col++)
+                for (int col = 0; col < columns.Count; col++)
                 {
-                    var cellValue = sheet.Cells[row, col + 1].Text?.Trim();
                     var column = columns[col];
+                    var cellValue = sheet.Cells[row, column.ExcelColumnIndex].Text?.Trim();
 
                     if (!string.IsNullOrEmpty(cellValue))
                     {
