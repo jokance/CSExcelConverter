@@ -84,7 +84,7 @@ namespace CSExcelConverter.Services
             code.AppendLine("{");
             code.AppendLine($"    public static class {className}");
             code.AppendLine("    {");
-            
+
             // 生成字段名常量
             GenerateFieldConstants(code, mappings, sheetColumns, targetSide);
             code.AppendLine();
@@ -118,7 +118,7 @@ namespace CSExcelConverter.Services
 
                     foreach (var column in filteredColumns.Skip(1))
                     {
-                        if (row.TryGetValue(column.Name, out var value))
+                        if (row.TryGetValue(column.Name, out var value) && !IsEmptyValue(value))
                         {
                             var fieldConstant = GetFieldConstantName(column.Name);
                             code.AppendLine($"                [{fieldConstant}] = {FormatValue(value, column.Type)},");
@@ -162,7 +162,7 @@ namespace CSExcelConverter.Services
         private string GetCSharpType(string type)
         {
             var lowerType = type.ToLower();
-            
+
             // 处理list(type)格式
             if (lowerType.StartsWith("list(") && lowerType.EndsWith(")"))
             {
@@ -176,7 +176,7 @@ namespace CSExcelConverter.Services
                     _ => "List<string>"
                 };
             }
-            
+
             return lowerType switch
             {
                 "int" => "int",
@@ -194,7 +194,7 @@ namespace CSExcelConverter.Services
                 return "null";
 
             var lowerType = type.ToLower();
-            
+
             // 处理list(type)格式
             if (lowerType.StartsWith("list(") && lowerType.EndsWith(")"))
             {
@@ -208,7 +208,7 @@ namespace CSExcelConverter.Services
                     _ => FormatList((List<string>)value)
                 };
             }
-            
+
             return lowerType switch
             {
                 "int" => value.ToString() ?? "0",
@@ -236,16 +236,16 @@ namespace CSExcelConverter.Services
                 "bool" => item?.ToString()?.ToLower() ?? "false",
                 _ => $"\"{item}\""
             });
-            
+
             var csharpType = typeName switch
             {
                 "int" => "int",
-                "float" => "float", 
+                "float" => "float",
                 "double" => "double",
                 "bool" => "bool",
                 _ => "string"
             };
-            
+
             return $"new List<{csharpType}> {{ {string.Join(", ", items)} }}";
         }
 
@@ -253,16 +253,16 @@ namespace CSExcelConverter.Services
         {
             // 移除文件扩展名
             var nameWithoutExtension = Path.GetFileNameWithoutExtension(fileName);
-            
+
             // 转换为PascalCase类名
             var className = ToPascalCase(nameWithoutExtension);
-            
+
             // 确保类名有效
             if (string.IsNullOrEmpty(className) || !char.IsLetter(className[0]))
             {
                 className = "Config" + className;
             }
-            
+
             return className;
         }
 
@@ -278,7 +278,7 @@ namespace CSExcelConverter.Services
             }
 
             var parts = input.Split(new[] { '_', '-', ' ', '.' }, StringSplitOptions.RemoveEmptyEntries);
-            
+
             // 如果没有分隔符，直接处理整个字符串
             if (parts.Length == 1)
             {
@@ -290,7 +290,7 @@ namespace CSExcelConverter.Services
             foreach (var part in parts)
             {
                 if (string.IsNullOrEmpty(part)) continue;
-                
+
                 // 首字母大写，其余小写
                 result += char.ToUpper(part[0]) + (part.Length > 1 ? part.Substring(1).ToLower() : "");
             }
@@ -311,23 +311,23 @@ namespace CSExcelConverter.Services
             Dictionary<string, List<DictColumn>> sheetColumns, ExportTarget targetSide)
         {
             var allFieldNames = new HashSet<string>();
-            
+
             // 收集所有字段名
             foreach (var mapping in mappings)
             {
                 if (!sheetColumns.ContainsKey(mapping.SheetName))
                     continue;
-                    
+
                 var columns = sheetColumns[mapping.SheetName];
                 var filteredColumns = columns.Where(c =>
                     c.Target == targetSide || c.Target == ExportTarget.Both).ToList();
-                    
+
                 foreach (var column in filteredColumns.Skip(1)) // 跳过第一列（主键）
                 {
                     allFieldNames.Add(column.Name);
                 }
             }
-            
+
             if (allFieldNames.Any())
             {
                 code.AppendLine("        // 字段名常量");
@@ -343,20 +343,34 @@ namespace CSExcelConverter.Services
         {
             if (string.IsNullOrEmpty(fieldName))
                 return "FIELD";
-                
+
             // 转换为常量命名格式：FIELD_NAME
             var constantName = fieldName.ToUpper();
-            
+
             // 如果字段名包含特殊字符，转换为下划线
             constantName = System.Text.RegularExpressions.Regex.Replace(constantName, @"[^A-Z0-9]", "_");
-            
+
             // 确保以字母开头
             if (!char.IsLetter(constantName[0]))
             {
                 constantName = "FIELD_" + constantName;
             }
-            
+
             return constantName;
+        }
+
+        private bool IsEmptyValue(object? value)
+        {
+            if (value == null)
+                return true;
+
+            if (value is string stringValue)
+                return string.IsNullOrEmpty(stringValue);
+
+            if (value is System.Collections.IList listValue)
+                return listValue.Count == 0;
+
+            return false;
         }
     }
 }
