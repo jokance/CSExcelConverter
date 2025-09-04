@@ -214,7 +214,7 @@ namespace CSExcelConverter.Services
                     "int" => items.Select(s => int.TryParse(s, out var intVal) ? intVal : 0).ToList(),
                     "float" => items.Select(s => float.TryParse(s, out var floatVal) ? floatVal : 0f).ToList(),
                     "double" => items.Select(s => double.TryParse(s, out var doubleVal) ? doubleVal : 0d).ToList(),
-                    "bool" => items.Select(s => bool.TryParse(s, out var boolVal) ? boolVal : false).ToList(),
+                    "bool" => items.Select(s => ConvertToBool(s)).ToList(),
                     _ => items.ToList()
                 };
             }
@@ -224,10 +224,31 @@ namespace CSExcelConverter.Services
                 "int" => int.TryParse(value, out var intVal) ? intVal : 0,
                 "float" => float.TryParse(value, out var floatVal) ? floatVal : 0f,
                 "double" => double.TryParse(value, out var doubleVal) ? doubleVal : 0d,
-                "bool" => bool.TryParse(value, out var boolVal) ? boolVal : false,
+                "bool" => ConvertToBool(value),
                 "list" => value.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).ToList(), // 向后兼容
                 _ => value
             };
+        }
+
+        private bool ConvertToBool(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                return false;
+                
+            var trimmed = value.Trim();
+            
+            // 支持 0/1
+            if (trimmed == "0")
+                return false;
+            if (trimmed == "1")
+                return true;
+            
+            // 支持 true/false (不区分大小写)
+            if (bool.TryParse(trimmed, out var boolVal))
+                return boolVal;
+                
+            // 默认为false
+            return false;
         }
 
         private object? GetDefaultValue(string type)
