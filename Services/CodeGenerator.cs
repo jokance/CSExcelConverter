@@ -163,6 +163,22 @@ namespace CSExcelConverter.Services
         {
             var lowerType = type.ToLower();
 
+            // 处理dict(keyType:valueType)格式
+            if (lowerType.StartsWith("dict(") && lowerType.EndsWith(")"))
+            {
+                var innerType = lowerType.Substring(5, lowerType.Length - 6); // 提取括号内的类型
+                var colonIndex = FindTopLevelColon(innerType);
+                if (colonIndex > 0)
+                {
+                    var keyType = innerType.Substring(0, colonIndex).Trim();
+                    var valueType = innerType.Substring(colonIndex + 1).Trim();
+                    var keyTypeCSharp = GetCSharpType(keyType);
+                    var valueTypeCSharp = GetCSharpType(valueType);
+                    return $"Dictionary<{keyTypeCSharp}, {valueTypeCSharp}>";
+                }
+                return "Dictionary<string, object>"; // 默认fallback
+            }
+
             // 处理list(type)格式
             if (lowerType.StartsWith("list(") && lowerType.EndsWith(")"))
             {
@@ -194,6 +210,25 @@ namespace CSExcelConverter.Services
                 return "null";
 
             var lowerType = type.ToLower();
+
+            // 处理dict(keyType:valueType)格式
+            if (lowerType.StartsWith("dict(") && lowerType.EndsWith(")"))
+            {
+                var dict = (Dictionary<object, object>)value;
+                var innerType = lowerType.Substring(5, lowerType.Length - 6);
+                var colonIndex = FindTopLevelColon(innerType);
+                
+                string keyType = "string";
+                string valueType = "string";
+                
+                if (colonIndex > 0)
+                {
+                    keyType = innerType.Substring(0, colonIndex).Trim();
+                    valueType = innerType.Substring(colonIndex + 1).Trim();
+                }
+                
+                return FormatDict(dict, keyType, valueType);
+            }
 
             // 处理list(type)格式
             if (lowerType.StartsWith("list(") && lowerType.EndsWith(")"))
@@ -371,6 +406,45 @@ namespace CSExcelConverter.Services
                 return listValue.Count == 0;
 
             return false;
+        }
+
+        private string FormatDict(Dictionary<object, object> dict, string keyType, string valueType)
+        {
+            if (dict.Count == 0)
+            {
+                var keyTypeCSharp = GetCSharpType(keyType);
+                var valueTypeCSharp = GetCSharpType(valueType);
+                return $"new Dictionary<{keyTypeCSharp}, {valueTypeCSharp}>()";
+            }
+            
+            var keyTypeCSharpFormatted = GetCSharpType(keyType);
+            var valueTypeCSharpFormatted = GetCSharpType(valueType);
+            var pairs = new List<string>();
+            
+            foreach (var kvp in dict)
+            {
+                var formattedKey = FormatValue(kvp.Key, keyType);
+                var formattedValue = FormatValue(kvp.Value, valueType);
+                pairs.Add($"[{formattedKey}] = {formattedValue}");
+            }
+            
+            return $"new Dictionary<{keyTypeCSharpFormatted}, {valueTypeCSharpFormatted}> {{ {string.Join(", ", pairs)} }}";
+        }
+
+        private int FindTopLevelColon(string input)
+        {
+            int depth = 0;
+            for (int i = 0; i < input.Length; i++)
+            {
+                char c = input[i];
+                if (c == '(' || c == '<')
+                    depth++;
+                else if (c == ')' || c == '>')
+                    depth--;
+                else if (c == ':' && depth == 0)
+                    return i;
+            }
+            return -1; // 没有找到顶级冒号
         }
     }
 }

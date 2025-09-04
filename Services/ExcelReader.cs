@@ -201,6 +201,12 @@ namespace CSExcelConverter.Services
         {
             var lowerType = type.ToLower();
             
+            // 处理dict(keyType:valueType)格式
+            if (lowerType.StartsWith("dict(") && lowerType.EndsWith(")"))
+            {
+                return ParseDictValue(value, lowerType);
+            }
+            
             // 处理list(type)格式
             if (lowerType.StartsWith("list(") && lowerType.EndsWith(")"))
             {
@@ -255,6 +261,12 @@ namespace CSExcelConverter.Services
         {
             var lowerType = type.ToLower();
             
+            // 处理dict(keyType:valueType)格式
+            if (lowerType.StartsWith("dict(") && lowerType.EndsWith(")"))
+            {
+                return new Dictionary<object, object>();
+            }
+            
             // 处理list(type)格式
             if (lowerType.StartsWith("list(") && lowerType.EndsWith(")"))
             {
@@ -278,6 +290,122 @@ namespace CSExcelConverter.Services
                 "list" => new List<string>(), // 向后兼容
                 _ => string.Empty
             };
+        }
+
+        private object ParseDictValue(string value, string dictType)
+        {
+            // 提取字典类型信息
+            var innerType = dictType.Substring(5, dictType.Length - 6); // dict(...) -> ...
+            var colonIndex = FindTopLevelColonInExcelReader(innerType);
+            
+            string keyType = "string";
+            string valueType = "string";
+            
+            if (colonIndex > 0)
+            {
+                keyType = innerType.Substring(0, colonIndex).Trim();
+                valueType = innerType.Substring(colonIndex + 1).Trim();
+            }
+            
+            // 解析JSON格式的字典值 {"key1":value1,"key2":value2}
+            try
+            {
+                var dict = new Dictionary<object, object>();
+                
+                // 简化的JSON解析 - 移除外层大括号
+                var content = value.Trim();
+                if (content.StartsWith("{") && content.EndsWith("}"))
+                {
+                    content = content.Substring(1, content.Length - 2).Trim();
+                }
+                
+                if (string.IsNullOrEmpty(content))
+                    return dict;
+                
+                // 分割键值对
+                var pairs = SplitDictPairs(content);
+                foreach (var pair in pairs)
+                {
+                    var colonPos = FindTopLevelColonInExcelReader(pair);
+                    if (colonPos > 0)
+                    {
+                        var keyStr = pair.Substring(0, colonPos).Trim().Trim('"');
+                        var valueStr = pair.Substring(colonPos + 1).Trim().Trim('"');
+                        
+                        var convertedKey = ConvertValue(keyStr, keyType);
+                        var convertedValue = ConvertValue(valueStr, valueType);
+                        
+                        if (convertedKey != null)
+                            dict[convertedKey] = convertedValue;
+                    }
+                }
+                
+                return dict;
+            }
+            catch
+            {
+                return new Dictionary<object, object>();
+            }
+        }
+
+        private List<string> SplitDictPairs(string content)
+        {
+            var pairs = new List<string>();
+            var current = "";
+            int depth = 0;
+            bool inQuotes = false;
+            
+            for (int i = 0; i < content.Length; i++)
+            {
+                char c = content[i];
+                
+                if (c == '"' && (i == 0 || content[i - 1] != '\\'))
+                    inQuotes = !inQuotes;
+                else if (!inQuotes)
+                {
+                    if (c == '{' || c == '(')
+                        depth++;
+                    else if (c == '}' || c == ')')
+                        depth--;
+                    else if (c == ',' && depth == 0)
+                    {
+                        pairs.Add(current.Trim());
+                        current = "";
+                        continue;
+                    }
+                }
+                
+                current += c;
+            }
+            
+            if (!string.IsNullOrEmpty(current))
+                pairs.Add(current.Trim());
+                
+            return pairs;
+        }
+
+        private int FindTopLevelColonInExcelReader(string input)
+        {
+            int depth = 0;
+            bool inQuotes = false;
+            
+            for (int i = 0; i < input.Length; i++)
+            {
+                char c = input[i];
+                
+                if (c == '"' && (i == 0 || input[i - 1] != '\\'))
+                    inQuotes = !inQuotes;
+                else if (!inQuotes)
+                {
+                    if (c == '(' || c == '<' || c == '{')
+                        depth++;
+                    else if (c == ')' || c == '>' || c == '}')
+                        depth--;
+                    else if (c == ':' && depth == 0)
+                        return i;
+                }
+            }
+            return -1;
         }
     }
 }
