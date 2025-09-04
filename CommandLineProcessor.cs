@@ -10,13 +10,17 @@ namespace CSExcelConverter
         {
             if (args.Length < 1)
             {
-                Console.WriteLine("用法: CSExcelConverter <Excel文件路径> [输出目录]");
-                Console.WriteLine("示例: CSExcelConverter config.xlsx ./output");
+                Console.WriteLine("用法: CSExcelConverter <Excel文件路径> [输出目录] [客户端子目录] [服务端子目录]");
+                Console.WriteLine("示例: CSExcelConverter config.xlsx ./output client server");
                 return;
             }
 
             string excelPath = args[0];
-            string outputPath = args.Length > 1 ? args[1] : "./output";
+            var globalConfig = new Models.GlobalConfig();
+            
+            if (args.Length > 1) globalConfig.BaseOutputPath = args[1];
+            if (args.Length > 2) globalConfig.ClientSubDirectory = args[2];
+            if (args.Length > 3) globalConfig.ServerSubDirectory = args[3];
 
             if (!File.Exists(excelPath))
             {
@@ -44,11 +48,11 @@ namespace CSExcelConverter
                     
                     if (config.Mode == ExportMode.Dict)
                     {
-                        ProcessDictMode(package, excelReader, codeGenerator, config, mappings, outputPath);
+                        ProcessDictMode(package, excelReader, codeGenerator, config, mappings, globalConfig);
                     }
                     else if (config.Mode == ExportMode.Const)
                     {
-                        ProcessConstMode(package, excelReader, codeGenerator, config, mappings, outputPath);
+                        ProcessConstMode(package, excelReader, codeGenerator, config, mappings, globalConfig);
                     }
                 }
 
@@ -62,7 +66,7 @@ namespace CSExcelConverter
         }
 
         private static void ProcessDictMode(ExcelPackage package, ExcelReader excelReader, 
-            CodeGenerator codeGenerator, ExportConfig config, List<SheetMapping> mappings, string outputPath)
+            CodeGenerator codeGenerator, ExportConfig config, List<SheetMapping> mappings, Models.GlobalConfig globalConfig)
         {
             var sheetColumns = new Dictionary<string, List<DictColumn>>();
             var sheetData = new Dictionary<string, List<Dictionary<string, object?>>>();
@@ -90,13 +94,14 @@ namespace CSExcelConverter
             if (sheetColumns.Any())
             {
                 codeGenerator.GenerateDictCode(config.FileName, mappings, sheetColumns, 
-                    sheetData, config.Target, outputPath);
+                    sheetData, config.Target, globalConfig.BaseOutputPath, 
+                    globalConfig.ClientSubDirectory, globalConfig.ServerSubDirectory);
                 Console.WriteLine($"Dict代码已生成: {config.FileName}");
             }
         }
 
         private static void ProcessConstMode(ExcelPackage package, ExcelReader excelReader,
-            CodeGenerator codeGenerator, ExportConfig config, List<SheetMapping> mappings, string outputPath)
+            CodeGenerator codeGenerator, ExportConfig config, List<SheetMapping> mappings, Models.GlobalConfig globalConfig)
         {
             var allConstants = new List<ConstData>();
 
@@ -119,7 +124,8 @@ namespace CSExcelConverter
 
             if (allConstants.Any())
             {
-                codeGenerator.GenerateConstCode(config.FileName, allConstants, config.Target, outputPath);
+                codeGenerator.GenerateConstCode(config.FileName, allConstants, config.Target, globalConfig.BaseOutputPath,
+                    globalConfig.ClientSubDirectory, globalConfig.ServerSubDirectory);
                 Console.WriteLine($"Const代码已生成: {config.FileName}");
             }
         }

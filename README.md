@@ -43,25 +43,65 @@
 
 ## 使用方法
 
+### 命令行模式
+
 ```bash
 # 编译项目
 dotnet build
 
-# 运行工具
+# 基本用法
+dotnet run config.xlsx
+
+# 指定输出目录
 dotnet run config.xlsx ./output
 
-# 或者使用编译后的exe
-CSExcelConverter.exe config.xlsx ./output
+# 自定义客户端和服务端子目录
+dotnet run config.xlsx ./output frontend backend
+
+# 完整用法
+dotnet run <Excel文件路径> [输出目录] [客户端子目录] [服务端子目录]
 ```
+
+### 交互式模式
+
+```bash
+# 启动交互界面
+dotnet run
+
+# 然后选择：
+# 1. 处理单个Excel文件
+# 2. 处理多个Excel文件  
+# 3. 处理目录中的所有Excel文件
+```
+
+交互模式会提示你配置：
+- 输出根目录 (默认: ./output)
+- 客户端子目录 (默认: client)
+- 服务端子目录 (默认: server)
 
 ## 输出结构
 
+### 默认结构
 ```
 output/
 ├── client/          # 客户端代码
-│   └── Config.cs
+│   └── InfoNpc.cs
 └── server/          # 服务端代码
-    └── Config.cs
+    └── InfoNpcConst.cs
+```
+
+### 自定义目录结构
+```bash
+# 使用自定义目录名
+dotnet run config.xlsx ./game_config frontend backend
+```
+
+```
+game_config/
+├── frontend/        # 自定义客户端目录
+│   └── InfoNpc.cs
+└── backend/         # 自定义服务端目录
+    └── InfoNpcConst.cs
 ```
 
 ## 示例输出

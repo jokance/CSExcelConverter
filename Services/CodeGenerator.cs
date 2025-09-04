@@ -8,7 +8,7 @@ namespace CSExcelConverter.Services
         public void GenerateDictCode(string fileName, List<SheetMapping> mappings,
             Dictionary<string, List<DictColumn>> sheetColumns,
             Dictionary<string, List<Dictionary<string, object?>>> sheetData,
-            ExportTarget target, string outputPath)
+            ExportTarget target, string outputPath, string clientDir = "client", string serverDir = "server")
         {
             var clientCode = new StringBuilder();
             var serverCode = new StringBuilder();
@@ -27,21 +27,21 @@ namespace CSExcelConverter.Services
 
             if (clientCode.Length > 0)
             {
-                var clientPath = Path.Combine(outputPath, "client", fileName);
+                var clientPath = Path.Combine(outputPath, clientDir, fileName);
                 Directory.CreateDirectory(Path.GetDirectoryName(clientPath)!);
                 File.WriteAllText(clientPath, clientCode.ToString());
             }
 
             if (serverCode.Length > 0)
             {
-                var serverPath = Path.Combine(outputPath, "server", fileName);
+                var serverPath = Path.Combine(outputPath, serverDir, fileName);
                 Directory.CreateDirectory(Path.GetDirectoryName(serverPath)!);
                 File.WriteAllText(serverPath, serverCode.ToString());
             }
         }
 
         public void GenerateConstCode(string fileName, List<ConstData> constants,
-            ExportTarget target, string outputPath)
+            ExportTarget target, string outputPath, string clientDir = "client", string serverDir = "server")
         {
             var clientCode = new StringBuilder();
             var serverCode = new StringBuilder();
@@ -60,14 +60,14 @@ namespace CSExcelConverter.Services
 
             if (clientCode.Length > 0)
             {
-                var clientPath = Path.Combine(outputPath, "client", fileName);
+                var clientPath = Path.Combine(outputPath, clientDir, fileName);
                 Directory.CreateDirectory(Path.GetDirectoryName(clientPath)!);
                 File.WriteAllText(clientPath, clientCode.ToString());
             }
 
             if (serverCode.Length > 0)
             {
-                var serverPath = Path.Combine(outputPath, "server", fileName);
+                var serverPath = Path.Combine(outputPath, serverDir, fileName);
                 Directory.CreateDirectory(Path.GetDirectoryName(serverPath)!);
                 File.WriteAllText(serverPath, serverCode.ToString());
             }
@@ -84,6 +84,10 @@ namespace CSExcelConverter.Services
             code.AppendLine("{");
             code.AppendLine($"    public static class {className}");
             code.AppendLine("    {");
+            
+            // 生成字段名常量
+            GenerateFieldConstants(code, mappings, sheetColumns, targetSide);
+            code.AppendLine();
 
             foreach (var mapping in mappings)
             {
@@ -116,7 +120,8 @@ namespace CSExcelConverter.Services
                     {
                         if (row.TryGetValue(column.Name, out var value))
                         {
-                            code.AppendLine($"                [\"{column.Name}\"] = {FormatValue(value, column.Type)},");
+                            var fieldConstant = GetFieldConstantName(column.Name);
+                            code.AppendLine($"                [{fieldConstant}] = {FormatValue(value, column.Type)},");
                         }
                     }
 
@@ -245,6 +250,58 @@ namespace CSExcelConverter.Services
 
             // 简单地将所有字母转换为大写，保留其他字符
             return input.ToUpper();
+        }
+
+        private void GenerateFieldConstants(StringBuilder code, List<SheetMapping> mappings,
+            Dictionary<string, List<DictColumn>> sheetColumns, ExportTarget targetSide)
+        {
+            var allFieldNames = new HashSet<string>();
+            
+            // 收集所有字段名
+            foreach (var mapping in mappings)
+            {
+                if (!sheetColumns.ContainsKey(mapping.SheetName))
+                    continue;
+                    
+                var columns = sheetColumns[mapping.SheetName];
+                var filteredColumns = columns.Where(c =>
+                    c.Target == targetSide || c.Target == ExportTarget.Both).ToList();
+                    
+                foreach (var column in filteredColumns.Skip(1)) // 跳过第一列（主键）
+                {
+                    allFieldNames.Add(column.Name);
+                }
+            }
+            
+            if (allFieldNames.Any())
+            {
+                code.AppendLine("        // 字段名常量");
+                foreach (var fieldName in allFieldNames.OrderBy(x => x))
+                {
+                    var constantName = GetFieldConstantName(fieldName);
+                    code.AppendLine($"        public const string {constantName} = \"{fieldName}\";");
+                }
+            }
+        }
+
+        private string GetFieldConstantName(string fieldName)
+        {
+            if (string.IsNullOrEmpty(fieldName))
+                return "FIELD";
+                
+            // 转换为常量命名格式：FIELD_NAME
+            var constantName = fieldName.ToUpper();
+            
+            // 如果字段名包含特殊字符，转换为下划线
+            constantName = System.Text.RegularExpressions.Regex.Replace(constantName, @"[^A-Z0-9]", "_");
+            
+            // 确保以字母开头
+            if (!char.IsLetter(constantName[0]))
+            {
+                constantName = "FIELD_" + constantName;
+            }
+            
+            return constantName;
         }
     }
 }

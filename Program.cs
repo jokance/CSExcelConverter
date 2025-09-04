@@ -75,12 +75,8 @@ namespace CSExcelConverter
                 return;
             }
 
-            Console.Write("请输入输出目录 (默认: ./output): ");
-            var outputPath = Console.ReadLine()?.Trim();
-            if (string.IsNullOrEmpty(outputPath))
-                outputPath = "./output";
-
-            CommandLineProcessor.ProcessCommandLine(new[] { filePath, outputPath });
+            var args = GetOutputDirectoryArgs(filePath);
+            CommandLineProcessor.ProcessCommandLine(args.ToArray());
         }
 
         private static void ProcessMultipleFiles()
@@ -108,10 +104,21 @@ namespace CSExcelConverter
                 return;
             }
 
-            Console.Write("请输入输出目录 (默认: ./output): ");
+            Console.WriteLine("配置输出目录：");
+            Console.Write("请输入输出根目录 (默认: ./output): ");
             var outputPath = Console.ReadLine()?.Trim();
             if (string.IsNullOrEmpty(outputPath))
                 outputPath = "./output";
+
+            Console.Write("请输入客户端子目录 (默认: client): ");
+            var clientDir = Console.ReadLine()?.Trim();
+            if (string.IsNullOrEmpty(clientDir))
+                clientDir = "client";
+
+            Console.Write("请输入服务端子目录 (默认: server): ");
+            var serverDir = Console.ReadLine()?.Trim();
+            if (string.IsNullOrEmpty(serverDir))
+                serverDir = "server";
 
             Console.WriteLine($"开始处理 {filePaths.Count} 个文件...");
             foreach (var filePath in filePaths)
@@ -119,7 +126,7 @@ namespace CSExcelConverter
                 try
                 {
                     Console.WriteLine($"处理文件: {Path.GetFileName(filePath)}");
-                    CommandLineProcessor.ProcessCommandLine(new[] { filePath, outputPath });
+                    CommandLineProcessor.ProcessCommandLine(new[] { filePath, outputPath, clientDir, serverDir });
                 }
                 catch (Exception ex)
                 {
@@ -172,10 +179,21 @@ namespace CSExcelConverter
                 return;
             }
 
-            Console.Write("请输入输出目录 (默认: ./output): ");
+            Console.WriteLine("配置输出目录：");
+            Console.Write("请输入输出根目录 (默认: ./output): ");
             var outputPath = Console.ReadLine()?.Trim();
             if (string.IsNullOrEmpty(outputPath))
                 outputPath = "./output";
+
+            Console.Write("请输入客户端子目录 (默认: client): ");
+            var clientDir = Console.ReadLine()?.Trim();
+            if (string.IsNullOrEmpty(clientDir))
+                clientDir = "client";
+
+            Console.Write("请输入服务端子目录 (默认: server): ");
+            var serverDir = Console.ReadLine()?.Trim();
+            if (string.IsNullOrEmpty(serverDir))
+                serverDir = "server";
 
             Console.WriteLine($"开始处理 {excelFiles.Count} 个文件...");
             var successCount = 0;
@@ -186,7 +204,7 @@ namespace CSExcelConverter
                 try
                 {
                     Console.WriteLine($"处理文件: {Path.GetRelativePath(directoryPath, filePath)}");
-                    CommandLineProcessor.ProcessCommandLine(new[] { filePath, outputPath });
+                    CommandLineProcessor.ProcessCommandLine(new[] { filePath, outputPath, clientDir, serverDir });
                     successCount++;
                 }
                 catch (Exception ex)
@@ -198,6 +216,34 @@ namespace CSExcelConverter
 
             Console.WriteLine();
             Console.WriteLine($"处理完成！成功: {successCount} 个，失败: {failCount} 个");
+        }
+
+        private static List<string> GetOutputDirectoryArgs(string filePath)
+        {
+            var args = new List<string> { filePath };
+
+            Console.Write("请输入输出根目录 (默认: ./output): ");
+            var outputPath = Console.ReadLine()?.Trim();
+            if (!string.IsNullOrEmpty(outputPath))
+                args.Add(outputPath);
+            else
+                args.Add("./output");
+
+            Console.Write("请输入客户端子目录 (默认: client): ");
+            var clientDir = Console.ReadLine()?.Trim();
+            if (!string.IsNullOrEmpty(clientDir))
+                args.Add(clientDir);
+            else
+                args.Add("client");
+
+            Console.Write("请输入服务端子目录 (默认: server): ");
+            var serverDir = Console.ReadLine()?.Trim();
+            if (!string.IsNullOrEmpty(serverDir))
+                args.Add(serverDir);
+            else
+                args.Add("server");
+
+            return args;
         }
     }
 }
