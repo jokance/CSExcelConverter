@@ -1,14 +1,41 @@
 # C# Excel导出工具
 
-这是一个用于从Excel文件导出C#代码的工具，支持将Excel数据转换为字典和常量格式。
+这是一个功能强大的Excel配置文件导出工具，支持将Excel数据转换为高效的C#代码，包含字典映射、常量定义等多种格式。
 
 ## 功能特性
 
-- 支持Dict模式：将Excel数据导出为C#字典
-- 支持Const模式：将Excel数据导出为C#常量
-- 支持分别导出到客户端(c)、服务端(s)或两者(cs)
-- 支持多种数据类型：int、float、double、bool、string、list
-- 通过#Setting工作表配置导出规则
+### 核心功能
+- **Dict模式**：将Excel数据导出为C#字典结构
+- **Const模式**：将Excel数据导出为C#常量定义
+- **多端支持**：分别导出到客户端(c)、服务端(s)或两者(cs)
+- **字段常量优化**：自动生成字段名常量，减少内存占用
+- **空值跳过**：自动跳过空值字段，生成更简洁的代码
+- **列过滤**：以#开头的列将被自动跳过
+
+### 数据类型支持
+
+#### 基础类型
+- `int`：整数类型
+- `float`：单精度浮点数
+- `double`：双精度浮点数
+- `bool`：布尔值（支持true/false和0/1）
+- `string`：字符串类型
+
+#### 集合类型
+- `list`：字符串列表（向后兼容）
+- `list(int)`：整数列表
+- `list(float)`：浮点数列表
+- `list(double)`：双精度列表
+- `list(bool)`：布尔值列表
+- `list(string)`：字符串列表
+
+#### 字典类型
+- `dict(string:int)`：字符串到整数的映射
+- `dict(string:float)`：字符串到浮点数的映射
+- `dict(string:bool)`：字符串到布尔值的映射
+- `dict(string:string)`：字符串到字符串的映射
+- `dict(keyType:valueType)`：支持任意类型组合
+- **嵌套字典**：`dict(string:dict(int:int))` 等复杂结构
 
 ## Excel文件格式
 
@@ -26,11 +53,17 @@
 
 | 行 | 说明 | 示例 |
 |---|---|---|
-| 第1行 | 说明文字 | ID, 名称, 数量, 价格 |
-| 第2行 | 字段名 | id, name, count, price |
-| 第3行 | 数据类型 | int, string, int, float |
-| 第4行 | 导出端 | cs, c, s, cs |
-| 第5行+ | 数据行 | 1, "道具1", 10, 9.99 |
+| 第1行 | 说明文字 | ID, 名称, #隐藏列, 数量, 价格 |
+| 第2行 | 字段名 | id, name, hidden, count, price |
+| 第3行 | 数据类型 | int, string, string, list(int), dict(string:float) |
+| 第4行 | 导出端 | cs, c, s, cs, c |
+| 第5行+ | 数据行 | 1, "道具1", "", "10,20,30", "{\"buy\":9.99,\"sell\":4.99}" |
+
+**说明**：
+- 以#开头的列（如"#隐藏列"）将被自动跳过
+- 空值字段不会出现在生成的代码中
+- list类型用逗号分隔：`"10,20,30"`
+- dict类型使用JSON格式：`"{\"key\":value}"`
 
 ### Const模式工作表格式
 
@@ -106,20 +139,35 @@ game_config/
 
 ## 示例输出
 
-### Dict模式输出示例
+### Dict模式输出示例（优化版）
 ```csharp
 using System.Collections.Generic;
 
 namespace GameConfig
 {
-    public static class ConfigData
+    public static class ItemConfig
     {
-        public static readonly Dictionary<int, Dictionary<string, object>> CAMERA = new()
+        // 字段名常量
+        public const string NAME = "name";
+        public const string STATS = "stats";
+        public const string PRICES = "prices";
+        public const string CONFIG = "config";
+        
+        public static readonly Dictionary<int, Dictionary<string, object>> ITEMS = new()
         {
-            [1] = new Dictionary<string, object>
+            [1001] = new Dictionary<string, object>
             {
-                ["name"] = "主摄像机",
-                ["fov"] = 60.0f,
+                [NAME] = "魔剑",
+                [STATS] = new List<int> { 100, 200, 50 },
+                [PRICES] = new Dictionary<string, float> { ["buy"] = 99.99f, ["sell"] = 49.99f },
+                [CONFIG] = new Dictionary<string, bool> { ["tradeable"] = true, ["droppable"] = false },
+            },
+            [1002] = new Dictionary<string, object>
+            {
+                [NAME] = "盾牌",
+                [STATS] = new List<int> { 50, 500, 10 },
+                [PRICES] = new Dictionary<string, float> { ["buy"] = 150f, ["sell"] = 75f },
+                // 注意：空的config字段被自动跳过
             },
         };
     }
@@ -133,12 +181,99 @@ namespace GameConfig
     public static class Constants
     {
         public static readonly int MAX_LEVEL = 100;
+        public static readonly float CRITICAL_RATE = 0.25f;
+        public static readonly bool DEBUG_MODE = false;
         public static readonly string GAME_VERSION = "1.0.0";
     }
 }
 ```
 
-## 依赖库
+## 数据类型详细说明
 
-- EPPlus: 用于读取Excel文件
-- .NET 6.0: 运行时环境
+### Bool类型支持
+支持多种布尔值表示方式：
+- **文本形式**：`true`, `false` (不区分大小写)
+- **数字形式**：`1`=true, `0`=false
+- **列表形式**：`"1,0,true,false"` → `new List<bool> { true, false, true, false }`
+
+### List类型使用
+```
+Excel列类型: list(int)
+Excel单元格值: "100,200,50"
+生成C#代码: new List<int> { 100, 200, 50 }
+```
+
+### Dict类型使用
+```
+Excel列类型: dict(string:int)  
+Excel单元格值: {"attack":100,"defense":50}
+生成C#代码: new Dictionary<string, int> { ["attack"] = 100, ["defense"] = 50 }
+```
+
+### 嵌套Dict使用
+```
+Excel列类型: dict(string:dict(int:int))
+Excel单元格值: {"bonus":{"1":10,"2":20}}
+生成C#代码: new Dictionary<string, Dictionary<int, int>> { 
+    ["bonus"] = new Dictionary<int, int> { [1] = 10, [2] = 20 } 
+}
+```
+
+## 高级功能
+
+### 列过滤
+在Excel第一行（说明行）以`#`开头的列将被自动跳过：
+```
+第1行: ID | 名称 | #调试信息 | 价格
+第2行: id | name | debug    | price
+```
+结果：`#调试信息`列不会出现在生成的代码中。
+
+### 空值处理
+空的单元格或空字符串字段不会出现在生成的字典中：
+```csharp
+// 如果某个道具的description字段为空，生成的代码中不会包含该字段
+[1001] = new Dictionary<string, object>
+{
+    [NAME] = "道具名",
+    // [DESCRIPTION] = "", // 空值字段被自动跳过
+    [PRICE] = 99,
+}
+```
+
+### 字段常量优化
+自动生成字段名常量，避免重复的字符串字面值：
+```csharp
+// 传统方式：多次使用字符串字面值
+["name"] = "道具1",
+["name"] = "道具2",
+
+// 优化后：使用常量
+public const string NAME = "name";
+[NAME] = "道具1",
+[NAME] = "道具2",
+```
+
+## 依赖环境
+
+- **.NET 9.0**: 运行时环境
+- **EPPlus**: 用于读取Excel文件
+- **跨平台支持**: Windows, macOS, Linux
+
+## 更新日志
+
+### v2.0 新增功能
+- ✅ 字段常量优化，减少内存占用
+- ✅ 空值自动跳过功能
+- ✅ 列过滤功能（#开头列）
+- ✅ Bool类型0/1支持
+- ✅ List类型泛型支持
+- ✅ Dict类型完整支持
+- ✅ 嵌套数据结构支持
+- ✅ JSON格式数据解析
+
+### v1.0 基础功能
+- ✅ Dict/Const双模式导出
+- ✅ 多端分离导出
+- ✅ 交互式用户界面
+- ✅ 基础数据类型支持
