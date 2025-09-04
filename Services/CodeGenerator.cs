@@ -329,11 +329,11 @@ namespace CSExcelConverter.Services
                 var innerType = lowerType.Substring(5, lowerType.Length - 6); // 提取括号内的类型
                 return innerType switch
                 {
-                    "int" => "List<int>",
-                    "float" => "List<float>",
-                    "double" => "List<double>",
-                    "bool" => "List<bool>",
-                    _ => "List<string>"
+                    "int" => "IReadOnlyList<int>",
+                    "float" => "IReadOnlyList<float>",
+                    "double" => "IReadOnlyList<double>",
+                    "bool" => "IReadOnlyList<bool>",
+                    _ => "IReadOnlyList<string>"
                 };
             }
 
@@ -343,7 +343,7 @@ namespace CSExcelConverter.Services
                 "float" => "float",
                 "double" => "double",
                 "bool" => "bool",
-                "list" => "List<string>", // 向后兼容
+                "list" => "IReadOnlyList<string>", // 向后兼容
                 _ => "string"
             };
         }
@@ -380,11 +380,11 @@ namespace CSExcelConverter.Services
                 var innerType = lowerType.Substring(5, lowerType.Length - 6); // 提取括号内的类型
                 return innerType switch
                 {
-                    "int" => FormatListOfType((List<int>)value, "int"),
-                    "float" => FormatListOfType((List<float>)value, "float"),
-                    "double" => FormatListOfType((List<double>)value, "double"),
-                    "bool" => FormatListOfType((List<bool>)value, "bool"),
-                    _ => FormatList((List<string>)value)
+                    "int" => FormatArrayOfType((int[])value, "int"),
+                    "float" => FormatArrayOfType((float[])value, "float"),
+                    "double" => FormatArrayOfType((double[])value, "double"),
+                    "bool" => FormatArrayOfType((bool[])value, "bool"),
+                    _ => FormatArray((string[])value)
                 };
             }
 
@@ -394,20 +394,20 @@ namespace CSExcelConverter.Services
                 "float" => $"{value}f",
                 "double" => $"{value}d",
                 "bool" => value.ToString()?.ToLower() ?? "false",
-                "list" => FormatList((List<string>)value), // 向后兼容
+                "list" => FormatArray((string[])value), // 向后兼容
                 _ => $"\"{value}\""
             };
         }
 
-        private string FormatList(List<string> list)
+        private string FormatArray(string[] array)
         {
-            var items = list.Select(item => $"\"{item}\"");
-            return $"new List<string> {{ {string.Join(", ", items)} }}";
+            var items = array.Select(item => $"\"{item}\"");
+            return $"new string[] {{ {string.Join(", ", items)} }}";
         }
 
-        private string FormatListOfType<T>(List<T> list, string typeName)
+        private string FormatArrayOfType<T>(T[] array, string typeName)
         {
-            var items = list.Select(item => typeName switch
+            var items = array.Select(item => typeName switch
             {
                 "int" => item?.ToString() ?? "0",
                 "float" => $"{item}f",
@@ -425,7 +425,7 @@ namespace CSExcelConverter.Services
                 _ => "string"
             };
 
-            return $"new List<{csharpType}> {{ {string.Join(", ", items)} }}";
+            return $"new {csharpType}[] {{ {string.Join(", ", items)} }}";
         }
 
         private string GetClassNameFromFileName(string fileName)

@@ -30,6 +30,8 @@
 - `list(bool)`：布尔值列表
 - `list(string)`：字符串列表
 
+**注意**：所有列表类型生成为不可修改的数组形式（`IReadOnlyList<T>`），保证数据安全性
+
 #### 字典类型
 - `dict(string:int)`：字符串到整数的映射
 - `dict(string:float)`：字符串到浮点数的映射
@@ -182,14 +184,14 @@ namespace GameConfig
             [1001] = new Dictionary<string, object>
             {
                 [NAME] = "魔剑",
-                [STATS] = new List<int> { 100, 200, 50 },
+                [STATS] = new int[] { 100, 200, 50 },
                 [PRICES] = new Dictionary<string, float> { ["buy"] = 99.99f, ["sell"] = 49.99f },
                 [CONFIG] = new Dictionary<string, bool> { ["tradeable"] = true, ["droppable"] = false },
             },
             [1002] = new Dictionary<string, object>
             {
                 [NAME] = "盾牌",
-                [STATS] = new List<int> { 50, 500, 10 },
+                [STATS] = new int[] { 50, 500, 10 },
                 [PRICES] = new Dictionary<string, float> { ["buy"] = 150f, ["sell"] = 75f },
                 // 注意：空的config字段被自动跳过
             },
@@ -290,14 +292,20 @@ if (MonsterData.MONSTER_DATA.ContainsKey(1) &&
 支持多种布尔值表示方式：
 - **文本形式**：`true`, `false` (不区分大小写)
 - **数字形式**：`1`=true, `0`=false
-- **列表形式**：`"1,0,true,false"` → `new List<bool> { true, false, true, false }`
+- **列表形式**：`"1,0,true,false"` → `new bool[] { true, false, true, false }`
 
 ### List类型使用
 ```
 Excel列类型: list(int)
 Excel单元格值: "100,200,50"
-生成C#代码: new List<int> { 100, 200, 50 }
+生成C#代码: new int[] { 100, 200, 50 }
 ```
+
+**不可修改性**：
+- 生成的数组自动实现`IReadOnlyList<T>`接口
+- 支持索引访问：`array[0]`、`array.Length`等
+- 无法修改：没有`Add()`、`Remove()`等修改方法
+- 保证配置数据的安全性和不变性
 
 ### Dict类型使用
 ```
@@ -362,6 +370,8 @@ public const string NAME = "name";
 - ✅ **MulDict模式**：多层嵌套字典支持
 - ✅ 双重键值映射：支持主键+子键的嵌套结构
 - ✅ 复杂数据关系：适用于等级系统、分类数据等场景
+- ✅ **List类型不可修改**：所有列表类型生成为数组形式，实现IReadOnlyList接口
+- ✅ 数据安全性增强：配置数据无法在运行时被意外修改
 
 ### v2.0 新增功能
 - ✅ 字段常量优化，减少内存占用

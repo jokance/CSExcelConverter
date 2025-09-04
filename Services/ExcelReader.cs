@@ -269,11 +269,11 @@ namespace CSExcelConverter.Services
                 
                 return innerType switch
                 {
-                    "int" => items.Select(s => int.TryParse(s, out var intVal) ? intVal : 0).ToList(),
-                    "float" => items.Select(s => float.TryParse(s, out var floatVal) ? floatVal : 0f).ToList(),
-                    "double" => items.Select(s => double.TryParse(s, out var doubleVal) ? doubleVal : 0d).ToList(),
-                    "bool" => items.Select(s => ConvertToBool(s)).ToList(),
-                    _ => items.ToList()
+                    "int" => items.Select(s => int.TryParse(s, out var intVal) ? intVal : 0).ToArray(),
+                    "float" => items.Select(s => float.TryParse(s, out var floatVal) ? floatVal : 0f).ToArray(),
+                    "double" => items.Select(s => double.TryParse(s, out var doubleVal) ? doubleVal : 0d).ToArray(),
+                    "bool" => items.Select(s => ConvertToBool(s)).ToArray(),
+                    _ => items.ToArray()
                 };
             }
             
@@ -283,7 +283,7 @@ namespace CSExcelConverter.Services
                 "float" => float.TryParse(value, out var floatVal) ? floatVal : 0f,
                 "double" => double.TryParse(value, out var doubleVal) ? doubleVal : 0d,
                 "bool" => ConvertToBool(value),
-                "list" => value.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).ToList(), // 向后兼容
+                "list" => value.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).ToArray(), // 向后兼容
                 _ => value
             };
         }
@@ -325,11 +325,11 @@ namespace CSExcelConverter.Services
                 var innerType = lowerType.Substring(5, lowerType.Length - 6); // 提取括号内的类型
                 return innerType switch
                 {
-                    "int" => new List<int>(),
-                    "float" => new List<float>(),
-                    "double" => new List<double>(),
-                    "bool" => new List<bool>(),
-                    _ => new List<string>()
+                    "int" => new int[0],
+                    "float" => new float[0],
+                    "double" => new double[0],
+                    "bool" => new bool[0],
+                    _ => new string[0]
                 };
             }
             
@@ -339,7 +339,7 @@ namespace CSExcelConverter.Services
                 "float" => 0f,
                 "double" => 0d,
                 "bool" => false,
-                "list" => new List<string>(), // 向后兼容
+                "list" => new string[0], // 向后兼容
                 _ => string.Empty
             };
         }
