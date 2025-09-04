@@ -199,26 +199,62 @@ namespace CSExcelConverter.Services
 
         private object? ConvertValue(string value, string type)
         {
-            return type.ToLower() switch
+            var lowerType = type.ToLower();
+            
+            // 处理list(type)格式
+            if (lowerType.StartsWith("list(") && lowerType.EndsWith(")"))
+            {
+                var innerType = lowerType.Substring(5, lowerType.Length - 6); // 提取括号内的类型
+                var items = value.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                                 .Select(s => s.Trim())
+                                 .Where(s => !string.IsNullOrEmpty(s));
+                
+                return innerType switch
+                {
+                    "int" => items.Select(s => int.TryParse(s, out var intVal) ? intVal : 0).ToList(),
+                    "float" => items.Select(s => float.TryParse(s, out var floatVal) ? floatVal : 0f).ToList(),
+                    "double" => items.Select(s => double.TryParse(s, out var doubleVal) ? doubleVal : 0d).ToList(),
+                    "bool" => items.Select(s => bool.TryParse(s, out var boolVal) ? boolVal : false).ToList(),
+                    _ => items.ToList()
+                };
+            }
+            
+            return lowerType switch
             {
                 "int" => int.TryParse(value, out var intVal) ? intVal : 0,
                 "float" => float.TryParse(value, out var floatVal) ? floatVal : 0f,
                 "double" => double.TryParse(value, out var doubleVal) ? doubleVal : 0d,
                 "bool" => bool.TryParse(value, out var boolVal) ? boolVal : false,
-                "list" => value.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).ToList(),
+                "list" => value.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).ToList(), // 向后兼容
                 _ => value
             };
         }
 
         private object? GetDefaultValue(string type)
         {
-            return type.ToLower() switch
+            var lowerType = type.ToLower();
+            
+            // 处理list(type)格式
+            if (lowerType.StartsWith("list(") && lowerType.EndsWith(")"))
+            {
+                var innerType = lowerType.Substring(5, lowerType.Length - 6); // 提取括号内的类型
+                return innerType switch
+                {
+                    "int" => new List<int>(),
+                    "float" => new List<float>(),
+                    "double" => new List<double>(),
+                    "bool" => new List<bool>(),
+                    _ => new List<string>()
+                };
+            }
+            
+            return lowerType switch
             {
                 "int" => 0,
                 "float" => 0f,
                 "double" => 0d,
                 "bool" => false,
-                "list" => new List<string>(),
+                "list" => new List<string>(), // 向后兼容
                 _ => string.Empty
             };
         }

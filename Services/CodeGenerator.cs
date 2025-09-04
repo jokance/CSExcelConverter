@@ -161,13 +161,29 @@ namespace CSExcelConverter.Services
 
         private string GetCSharpType(string type)
         {
-            return type.ToLower() switch
+            var lowerType = type.ToLower();
+            
+            // 处理list(type)格式
+            if (lowerType.StartsWith("list(") && lowerType.EndsWith(")"))
+            {
+                var innerType = lowerType.Substring(5, lowerType.Length - 6); // 提取括号内的类型
+                return innerType switch
+                {
+                    "int" => "List<int>",
+                    "float" => "List<float>",
+                    "double" => "List<double>",
+                    "bool" => "List<bool>",
+                    _ => "List<string>"
+                };
+            }
+            
+            return lowerType switch
             {
                 "int" => "int",
                 "float" => "float",
                 "double" => "double",
                 "bool" => "bool",
-                "list" => "List<string>",
+                "list" => "List<string>", // 向后兼容
                 _ => "string"
             };
         }
@@ -177,13 +193,29 @@ namespace CSExcelConverter.Services
             if (value == null)
                 return "null";
 
-            return type.ToLower() switch
+            var lowerType = type.ToLower();
+            
+            // 处理list(type)格式
+            if (lowerType.StartsWith("list(") && lowerType.EndsWith(")"))
+            {
+                var innerType = lowerType.Substring(5, lowerType.Length - 6); // 提取括号内的类型
+                return innerType switch
+                {
+                    "int" => FormatListOfType((List<int>)value, "int"),
+                    "float" => FormatListOfType((List<float>)value, "float"),
+                    "double" => FormatListOfType((List<double>)value, "double"),
+                    "bool" => FormatListOfType((List<bool>)value, "bool"),
+                    _ => FormatList((List<string>)value)
+                };
+            }
+            
+            return lowerType switch
             {
                 "int" => value.ToString() ?? "0",
                 "float" => $"{value}f",
                 "double" => $"{value}d",
                 "bool" => value.ToString()?.ToLower() ?? "false",
-                "list" => FormatList((List<string>)value),
+                "list" => FormatList((List<string>)value), // 向后兼容
                 _ => $"\"{value}\""
             };
         }
@@ -192,6 +224,29 @@ namespace CSExcelConverter.Services
         {
             var items = list.Select(item => $"\"{item}\"");
             return $"new List<string> {{ {string.Join(", ", items)} }}";
+        }
+
+        private string FormatListOfType<T>(List<T> list, string typeName)
+        {
+            var items = list.Select(item => typeName switch
+            {
+                "int" => item?.ToString() ?? "0",
+                "float" => $"{item}f",
+                "double" => $"{item}d",
+                "bool" => item?.ToString()?.ToLower() ?? "false",
+                _ => $"\"{item}\""
+            });
+            
+            var csharpType = typeName switch
+            {
+                "int" => "int",
+                "float" => "float", 
+                "double" => "double",
+                "bool" => "bool",
+                _ => "string"
+            };
+            
+            return $"new List<{csharpType}> {{ {string.Join(", ", items)} }}";
         }
 
         private string GetClassNameFromFileName(string fileName)
