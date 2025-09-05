@@ -36,6 +36,8 @@ namespace CSExcelConverter.Models
         public ExportTarget Target { get; set; }
         public object? Value { get; set; }
         public int ExcelColumnIndex { get; set; }
+        public bool IsUnique { get; set; } = false;
+        public string BaseType { get; set; } = string.Empty;
     }
 
     public class ConstData

@@ -96,10 +96,14 @@ namespace CSExcelConverter.Services
                 if (!string.IsNullOrEmpty(descCell) && descCell.StartsWith("#"))
                     continue;
 
+                var (baseType, isUnique) = ParseTypeWithModifiers(typeCell ?? "string");
+                
                 var column = new DictColumn
                 {
                     Name = nameCell,
                     Type = typeCell ?? "string",
+                    BaseType = baseType,
+                    IsUnique = isUnique,
                     Target = ParseExportTarget(targetCell ?? "cs"),
                     ExcelColumnIndex = col
                 };
@@ -116,6 +120,12 @@ namespace CSExcelConverter.Services
             if (sheet.Dimension == null || sheet.Dimension.Rows < 5)
                 return data;
 
+            var uniqueTrackers = new Dictionary<string, HashSet<object>>();
+            foreach (var column in columns.Where(c => c.IsUnique))
+            {
+                uniqueTrackers[column.Name] = new HashSet<object>();
+            }
+
             for (int row = 5; row <= sheet.Dimension.Rows; row++)
             {
                 var rowData = new Dictionary<string, object?>();
@@ -129,11 +139,21 @@ namespace CSExcelConverter.Services
                     if (!string.IsNullOrEmpty(cellValue))
                     {
                         hasData = true;
-                        rowData[column.Name] = ConvertValue(cellValue, column.Type);
+                        var convertedValue = ConvertValue(cellValue, column.BaseType);
+                        rowData[column.Name] = convertedValue;
+
+                        if (column.IsUnique && convertedValue != null)
+                        {
+                            if (uniqueTrackers[column.Name].Contains(convertedValue))
+                            {
+                                throw new InvalidOperationException($"字段 '{column.Name}' 在第 {row} 行存在重复值: {convertedValue}");
+                            }
+                            uniqueTrackers[column.Name].Add(convertedValue);
+                        }
                     }
                     else
                     {
-                        rowData[column.Name] = GetDefaultValue(column.Type);
+                        rowData[column.Name] = GetDefaultValue(column.BaseType);
                     }
                 }
 
@@ -155,6 +175,12 @@ namespace CSExcelConverter.Services
             var primaryKeyColumn = columns[0];
             var secondaryKeyColumn = columns[1];
 
+            var uniqueTrackers = new Dictionary<string, HashSet<object>>();
+            foreach (var column in columns.Where(c => c.IsUnique))
+            {
+                uniqueTrackers[column.Name] = new HashSet<object>();
+            }
+
             for (int row = 5; row <= sheet.Dimension.Rows; row++)
             {
                 var primaryKeyValue = sheet.Cells[row, primaryKeyColumn.ExcelColumnIndex].Text?.Trim();
@@ -163,11 +189,29 @@ namespace CSExcelConverter.Services
                 if (string.IsNullOrEmpty(primaryKeyValue) || string.IsNullOrEmpty(secondaryKeyValue))
                     continue;
 
-                var convertedPrimaryKey = ConvertValue(primaryKeyValue, primaryKeyColumn.Type);
-                var convertedSecondaryKey = ConvertValue(secondaryKeyValue, secondaryKeyColumn.Type);
+                var convertedPrimaryKey = ConvertValue(primaryKeyValue, primaryKeyColumn.BaseType);
+                var convertedSecondaryKey = ConvertValue(secondaryKeyValue, secondaryKeyColumn.BaseType);
 
                 if (convertedPrimaryKey == null || convertedSecondaryKey == null)
                     continue;
+
+                if (primaryKeyColumn.IsUnique && convertedPrimaryKey != null)
+                {
+                    if (uniqueTrackers[primaryKeyColumn.Name].Contains(convertedPrimaryKey))
+                    {
+                        throw new InvalidOperationException($"字段 '{primaryKeyColumn.Name}' 在第 {row} 行存在重复值: {convertedPrimaryKey}");
+                    }
+                    uniqueTrackers[primaryKeyColumn.Name].Add(convertedPrimaryKey);
+                }
+
+                if (secondaryKeyColumn.IsUnique && convertedSecondaryKey != null)
+                {
+                    if (uniqueTrackers[secondaryKeyColumn.Name].Contains(convertedSecondaryKey))
+                    {
+                        throw new InvalidOperationException($"字段 '{secondaryKeyColumn.Name}' 在第 {row} 行存在重复值: {convertedSecondaryKey}");
+                    }
+                    uniqueTrackers[secondaryKeyColumn.Name].Add(convertedSecondaryKey);
+                }
 
                 var rowData = new Dictionary<string, object?>();
                 bool hasData = false;
@@ -180,7 +224,17 @@ namespace CSExcelConverter.Services
                     if (!string.IsNullOrEmpty(cellValue))
                     {
                         hasData = true;
-                        rowData[column.Name] = ConvertValue(cellValue, column.Type);
+                        var convertedValue = ConvertValue(cellValue, column.BaseType);
+                        rowData[column.Name] = convertedValue;
+
+                        if (column.IsUnique && convertedValue != null)
+                        {
+                            if (uniqueTrackers[column.Name].Contains(convertedValue))
+                            {
+                                throw new InvalidOperationException($"字段 '{column.Name}' 在第 {row} 行存在重复值: {convertedValue}");
+                            }
+                            uniqueTrackers[column.Name].Add(convertedValue);
+                        }
                     }
                 }
 
@@ -458,6 +512,22 @@ namespace CSExcelConverter.Services
                 }
             }
             return -1;
+        }
+
+        private (string baseType, bool isUnique) ParseTypeWithModifiers(string type)
+        {
+            if (string.IsNullOrEmpty(type))
+                return ("string", false);
+
+            var hashIndex = type.IndexOf('#');
+            if (hashIndex == -1)
+                return (type, false);
+
+            var baseType = type.Substring(0, hashIndex);
+            var modifiers = type.Substring(hashIndex + 1).ToLower();
+            var isUnique = modifiers.Contains("unique");
+
+            return (baseType, isUnique);
         }
     }
 }

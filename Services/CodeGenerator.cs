@@ -141,7 +141,8 @@ namespace CSExcelConverter.Services
                 if (!filteredColumns.Any())
                     continue;
 
-                code.AppendLine($"        public static readonly Dictionary<{GetCSharpType(columns[0].Type)}, Dictionary<string, object>> {variableName} = new()");
+                var keyType = string.IsNullOrEmpty(columns[0].BaseType) ? columns[0].Type : columns[0].BaseType;
+                code.AppendLine($"        public static readonly Dictionary<{GetCSharpType(keyType)}, Dictionary<string, object>> {variableName} = new()");
                 code.AppendLine("        {");
 
                 foreach (var row in data)
@@ -149,7 +150,7 @@ namespace CSExcelConverter.Services
                     var keyValue = row[columns[0].Name];
                     if (keyValue == null) continue;
 
-                    code.AppendLine($"            [{FormatValue(keyValue, columns[0].Type)}] = new Dictionary<string, object>");
+                    code.AppendLine($"            [{FormatValue(keyValue, keyType)}] = new Dictionary<string, object>");
                     code.AppendLine("            {");
 
                     foreach (var column in filteredColumns.Skip(1))
@@ -157,7 +158,8 @@ namespace CSExcelConverter.Services
                         if (row.TryGetValue(column.Name, out var value) && !IsEmptyValue(value))
                         {
                             var fieldConstant = GetFieldConstantName(column.Name);
-                            code.AppendLine($"                [{fieldConstant}] = {FormatValue(value, column.Type)},");
+                            var valueType = string.IsNullOrEmpty(column.BaseType) ? column.Type : column.BaseType;
+                            code.AppendLine($"                [{fieldConstant}] = {FormatValue(value, valueType)},");
                         }
                     }
 
@@ -228,8 +230,8 @@ namespace CSExcelConverter.Services
                 if (filteredColumns.Count < 2)
                     continue;
 
-                var primaryKeyType = GetCSharpType(columns[0].Type);
-                var secondaryKeyType = GetCSharpType(columns[1].Type);
+                var primaryKeyType = GetCSharpType(string.IsNullOrEmpty(columns[0].BaseType) ? columns[0].Type : columns[0].BaseType);
+                var secondaryKeyType = GetCSharpType(string.IsNullOrEmpty(columns[1].BaseType) ? columns[1].Type : columns[1].BaseType);
 
                 code.AppendLine($"        public static readonly Dictionary<{primaryKeyType}, Dictionary<{secondaryKeyType}, Dictionary<string, object>>> {variableName} = new()");
                 code.AppendLine("        {");
@@ -239,7 +241,8 @@ namespace CSExcelConverter.Services
                     var primaryKey = primaryKvp.Key;
                     var secondaryData = primaryKvp.Value;
 
-                    code.AppendLine($"            [{FormatValue(primaryKey, columns[0].Type)}] = new Dictionary<{secondaryKeyType}, Dictionary<string, object>>");
+                    var primaryType = string.IsNullOrEmpty(columns[0].BaseType) ? columns[0].Type : columns[0].BaseType;
+                    code.AppendLine($"            [{FormatValue(primaryKey, primaryType)}] = new Dictionary<{secondaryKeyType}, Dictionary<string, object>>");
                     code.AppendLine("            {");
 
                     foreach (var secondaryKvp in secondaryData)
@@ -247,7 +250,8 @@ namespace CSExcelConverter.Services
                         var secondaryKey = secondaryKvp.Key;
                         var rowData = secondaryKvp.Value;
 
-                        code.AppendLine($"                [{FormatValue(secondaryKey, columns[1].Type)}] = new Dictionary<string, object>");
+                        var secondaryType = string.IsNullOrEmpty(columns[1].BaseType) ? columns[1].Type : columns[1].BaseType;
+                        code.AppendLine($"                [{FormatValue(secondaryKey, secondaryType)}] = new Dictionary<string, object>");
                         code.AppendLine("                {");
 
                         foreach (var column in filteredColumns.Skip(2))
@@ -255,7 +259,8 @@ namespace CSExcelConverter.Services
                             if (rowData.TryGetValue(column.Name, out var value) && !IsEmptyValue(value))
                             {
                                 var fieldConstant = GetFieldConstantName(column.Name);
-                                code.AppendLine($"                    [{fieldConstant}] = {FormatValue(value, column.Type)},");
+                                var valueType = string.IsNullOrEmpty(column.BaseType) ? column.Type : column.BaseType;
+                                code.AppendLine($"                    [{fieldConstant}] = {FormatValue(value, valueType)},");
                             }
                         }
 

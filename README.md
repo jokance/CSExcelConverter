@@ -40,6 +40,12 @@
 - `dict(keyType:valueType)`：支持任意类型组合
 - **嵌套字典**：`dict(string:dict(int:int))` 等复杂结构
 
+#### 类型修饰符
+- `#unique`：唯一性修饰符，确保该列中的所有数据都是唯一的
+  - 示例：`int#unique`、`string#unique`
+  - 如果发现重复值，会抛出异常并指明具体的行号和重复值
+  - 支持所有基础数据类型的唯一性验证
+
 ## Excel文件格式
 
 ### #Setting工作表配置
@@ -56,17 +62,18 @@
 
 | 行 | 说明 | 示例 |
 |---|---|---|
-| 第1行 | 说明文字 | ID, 名称, #隐藏列, 数量, 价格 |
-| 第2行 | 字段名 | id, name, hidden, count, price |
-| 第3行 | 数据类型 | int, string, string, list(int), dict(string:float) |
-| 第4行 | 导出端 | cs, c, s, cs, c |
-| 第5行+ | 数据行 | 1, "道具1", "", "10,20,30", "{\"buy\":9.99,\"sell\":4.99}" |
+| 第1行 | 说明文字 | ID, 名称, #隐藏列, 数量, 价格, 唯一编码 |
+| 第2行 | 字段名 | id, name, hidden, count, price, code |
+| 第3行 | 数据类型 | int, string, string, list(int), dict(string:float), string#unique |
+| 第4行 | 导出端 | cs, c, s, cs, c, cs |
+| 第5行+ | 数据行 | 1, "道具1", "", "10,20,30", "{\"buy\":9.99,\"sell\":4.99}", "ITEM_001" |
 
 **说明**：
 - 以#开头的列（如"#隐藏列"）将被自动跳过
 - 空值字段不会出现在生成的代码中
 - list类型用逗号分隔：`"10,20,30"`
 - dict类型使用JSON格式：`"{\"key\":value}"`
+- 带`#unique`修饰符的列将进行唯一性验证，如发现重复值会立即抛出异常
 
 ### Const模式工作表格式
 
@@ -361,6 +368,45 @@ public const string NAME = "name";
 [NAME] = "道具2",
 ```
 
+### 唯一性约束 (#unique)
+使用 `#unique` 修饰符确保列数据的唯一性：
+
+#### 语法格式
+```
+基础类型#unique
+```
+
+#### 支持的类型
+- `int#unique`：整数唯一性
+- `string#unique`：字符串唯一性  
+- `float#unique`：浮点数唯一性
+- `double#unique`：双精度数唯一性
+- `bool#unique`：布尔值唯一性
+
+#### 使用示例
+```
+Excel表格示例：
+行1: 道具ID | 道具名称 | 唯一编码
+行2: id     | name    | code
+行3: int    | string  | string#unique
+行4: cs     | cs      | cs
+行5: 1001   | "剑"    | "SWORD_001" 
+行6: 1002   | "盾"    | "SHIELD_001"
+行7: 1003   | "弓"    | "SWORD_001"  ← 重复值！
+```
+
+#### 错误处理
+当检测到重复值时，程序会立即抛出异常：
+```
+字段 'code' 在第 7 行存在重复值: SWORD_001
+```
+
+#### 适用场景
+- **ID字段**：确保每个实体的ID都是唯一的
+- **编码字段**：确保业务编码不重复
+- **键值字段**：确保作为字典键的字段值唯一
+- **配置名称**：确保配置项名称不冲突
+
 ## 依赖环境
 
 - **.NET 9.0**: 运行时环境
@@ -369,7 +415,14 @@ public const string NAME = "name";
 
 ## 更新日志
 
-### v2.1 最新功能
+### v2.2 最新功能
+- ✅ **唯一性约束支持 (#unique)**：类型后缀加#unique修饰符
+- ✅ 实时唯一性验证：导出时检查数据唯一性，发现重复立即报错
+- ✅ 精确错误定位：准确显示重复数据的行号和具体值
+- ✅ 全类型支持：int#unique, string#unique, float#unique, double#unique, bool#unique
+- ✅ 多模式兼容：Dict模式和MulDict模式均支持唯一性约束
+
+### v2.1 功能
 - ✅ **MulDict模式**：多层嵌套字典支持
 - ✅ 双重键值映射：支持主键+子键的嵌套结构
 - ✅ 复杂数据关系：适用于等级系统、分类数据等场景
