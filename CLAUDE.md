@@ -78,3 +78,68 @@ Supports comprehensive type system including:
 - **#Setting Sheet**: Required configuration sheet defining export parameters
 - **Data Sheets**: Must follow 4-row header format (description, field names, types, targets)
 - **Column Filtering**: Columns starting with # are automatically skipped
+
+## PostProcess System
+
+### Overview
+
+The PostProcess system allows custom modification of exported data through user-defined post-processing files. This enables data transformation, validation, and addition of computed fields or helper methods.
+
+### Usage
+
+1. **Create PostProcess Directory**: Place custom processors in `PostProcess/` directory
+2. **Naming Convention**: Use pattern `{ExportFileName}_PostProcess.cs`
+   - For `InfoNpc.cs` → `InfoNpc_PostProcess.cs`
+   - For `TestItems.cs` → `TestItems_PostProcess.cs`
+
+### PostProcess Interface
+
+Implement `IPostProcessor` interface with three methods:
+- `ProcessDictData()`: Handles Dict mode data processing
+- `ProcessConstData()`: Handles Const mode data processing  
+- `ProcessMulDictData()`: Handles MulDict mode data processing
+
+### Capabilities
+
+- **Data Modification**: Modify existing field values
+- **Field Addition**: Add computed fields based on existing data
+- **Additional Class Members**: Add constants, properties, and helper methods
+- **Custom Using Statements**: Include additional namespaces
+
+### Two Ways to Add Class Members
+
+#### Method 1: Dictionary-Based (Recommended)
+```csharp
+// Simple and clean way to add fields
+result.AdditionalFields["MAX_LEVEL"] = new AdditionalField
+{
+    Type = "int",
+    Value = 100,
+    IsConstant = true,
+    Comment = "最大等级限制"
+};
+
+result.AdditionalFields["NPC_NAMES"] = new AdditionalField
+{
+    Type = "ImmutableArray<string>",
+    Value = new string[] { "张三", "李四" },
+    IsReadOnly = true,
+    Comment = "NPC名称列表"
+};
+```
+
+#### Method 2: Traditional Line-by-Line
+```csharp
+// For complex methods and custom code
+result.AdditionalMembers.Add("public static bool IsValid(int id)");
+result.AdditionalMembers.Add("{");
+result.AdditionalMembers.Add("    return id > 0;");
+result.AdditionalMembers.Add("}");
+```
+
+### Example Applications
+
+- Value transformation (e.g., modify specific records)
+- Computed fields (e.g., `isAdult` based on age)
+- Additional constants and helper methods
+- Data validation and enrichment

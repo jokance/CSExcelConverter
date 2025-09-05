@@ -5,6 +5,12 @@ namespace CSExcelConverter.Services
 {
     public class CodeGenerator
     {
+        private readonly PostProcessManager _postProcessManager;
+
+        public CodeGenerator()
+        {
+            _postProcessManager = new PostProcessManager();
+        }
         public void GenerateDictCode(string fileName, List<SheetMapping> mappings,
             Dictionary<string, List<DictColumn>> sheetColumns,
             Dictionary<string, List<Dictionary<string, object?>>> sheetData,
@@ -17,12 +23,12 @@ namespace CSExcelConverter.Services
 
             if (target == ExportTarget.Client || target == ExportTarget.Both)
             {
-                GenerateDictCodeForTarget(clientCode, mappings, sheetColumns, sheetData, ExportTarget.Client, className);
+                GenerateDictCodeForTarget(clientCode, mappings, sheetColumns, sheetData, ExportTarget.Client, className, fileName);
             }
 
             if (target == ExportTarget.Server || target == ExportTarget.Both)
             {
-                GenerateDictCodeForTarget(serverCode, mappings, sheetColumns, sheetData, ExportTarget.Server, className);
+                GenerateDictCodeForTarget(serverCode, mappings, sheetColumns, sheetData, ExportTarget.Server, className, fileName);
             }
 
             if (clientCode.Length > 0)
@@ -111,28 +117,63 @@ namespace CSExcelConverter.Services
         private void GenerateDictCodeForTarget(StringBuilder code, List<SheetMapping> mappings,
             Dictionary<string, List<DictColumn>> sheetColumns,
             Dictionary<string, List<Dictionary<string, object?>>> sheetData,
-            ExportTarget targetSide, string className)
+            ExportTarget targetSide, string className, string fileName)
         {
+            // 尝试获取后处理器
+            var postProcessor = _postProcessManager.GetPostProcessor(fileName);
+            var processedData = sheetData;
+            var additionalMembers = new List<string>();
+            var additionalUsings = new List<string>();
+
+            // 如果存在后处理器，则进行后处理
+            if (postProcessor != null)
+            {
+                try
+                {
+                    Console.WriteLine($"应用后处理器: {fileName}");
+                    var processResult = postProcessor.ProcessDictData(className, sheetData, targetSide);
+                    
+                    if (processResult.ProcessedData is Dictionary<string, List<Dictionary<string, object?>>> newData)
+                    {
+                        processedData = newData;
+                    }
+                    
+                    additionalMembers = processResult.AdditionalMembers;
+                    additionalUsings = processResult.AdditionalUsings;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"后处理器执行失败: {ex.Message}");
+                }
+            }
+
             code.AppendLine("using System.Collections.Generic;");
             code.AppendLine("using System.Collections.Immutable;");
+            
+            // 添加额外的using语句
+            foreach (var usingStatement in additionalUsings)
+            {
+                code.AppendLine($"using {usingStatement};");
+            }
+            
             code.AppendLine();
             code.AppendLine("namespace GameConfig");
             code.AppendLine("{");
             code.AppendLine($"    public static class {className}");
             code.AppendLine("    {");
 
-            // 生成字段名常量
-            GenerateFieldConstants(code, mappings, sheetColumns, targetSide);
+            // 生成字段名常量（包括后处理器添加的字段）
+            GenerateFieldConstants(code, mappings, sheetColumns, processedData, targetSide);
             code.AppendLine();
 
             foreach (var mapping in mappings)
             {
                 if (!sheetColumns.ContainsKey(mapping.SheetName) ||
-                    !sheetData.ContainsKey(mapping.SheetName))
+                    !processedData.ContainsKey(mapping.SheetName))
                     continue;
 
                 var columns = sheetColumns[mapping.SheetName];
-                var data = sheetData[mapping.SheetName];
+                var data = processedData[mapping.SheetName];
                 var variableName = mapping.VariableName ?? mapping.SheetName.ToUpper();
 
                 var filteredColumns = columns.Where(c =>
@@ -153,6 +194,7 @@ namespace CSExcelConverter.Services
                     code.AppendLine($"            [{FormatValue(keyValue, keyType)}] = new Dictionary<string, object>");
                     code.AppendLine("            {");
 
+                    // 先处理原始列
                     foreach (var column in filteredColumns.Skip(1))
                     {
                         if (row.TryGetValue(column.Name, out var value) && !IsEmptyValue(value))
@@ -162,12 +204,44 @@ namespace CSExcelConverter.Services
                             code.AppendLine($"                [{fieldConstant}] = {FormatValue(value, valueType)},");
                         }
                     }
+                    
+                    // 然后处理后处理器添加的字段（不在原始列定义中）
+                    var originalColumnNames = new HashSet<string>(filteredColumns.Select(c => c.Name));
+                    foreach (var kvp in row)
+                    {
+                        if (!originalColumnNames.Contains(kvp.Key) && !IsEmptyValue(kvp.Value))
+                        {
+                            var fieldConstant = GetFieldConstantName(kvp.Key);
+                            var formattedValue = FormatValue(kvp.Value, InferType(kvp.Value));
+                            code.AppendLine($"                [{fieldConstant}] = {formattedValue},");
+                        }
+                    }
 
                     code.AppendLine("            },");
                 }
 
                 code.AppendLine("        };");
                 code.AppendLine();
+            }
+
+            // 添加额外的类成员（传统方式）
+            foreach (var member in additionalMembers)
+            {
+                code.AppendLine(member);
+            }
+
+            // 添加额外的字段（字典方式）
+            if (postProcessor != null)
+            {
+                try
+                {
+                    var processResult = postProcessor.ProcessDictData(className, sheetData, targetSide);
+                    GenerateAdditionalFields(code, processResult.AdditionalFields);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"生成额外字段失败: {ex.Message}");
+                }
             }
 
             code.AppendLine("    }");
@@ -485,11 +559,11 @@ namespace CSExcelConverter.Services
         }
 
         private void GenerateFieldConstants(StringBuilder code, List<SheetMapping> mappings,
-            Dictionary<string, List<DictColumn>> sheetColumns, ExportTarget targetSide)
+            Dictionary<string, List<DictColumn>> sheetColumns, Dictionary<string, List<Dictionary<string, object?>>> processedData, ExportTarget targetSide)
         {
             var allFieldNames = new HashSet<string>();
 
-            // 收集所有字段名
+            // 收集所有字段名（包括原始列和后处理器添加的字段）
             foreach (var mapping in mappings)
             {
                 if (!sheetColumns.ContainsKey(mapping.SheetName))
@@ -499,9 +573,26 @@ namespace CSExcelConverter.Services
                 var filteredColumns = columns.Where(c =>
                     c.Target == targetSide || c.Target == ExportTarget.Both).ToList();
 
+                // 添加原始列字段
                 foreach (var column in filteredColumns.Skip(1)) // 跳过第一列（主键）
                 {
                     allFieldNames.Add(column.Name);
+                }
+                
+                // 添加后处理器字段
+                if (processedData.ContainsKey(mapping.SheetName))
+                {
+                    var originalColumnNames = new HashSet<string>(columns.Select(c => c.Name));
+                    foreach (var row in processedData[mapping.SheetName])
+                    {
+                        foreach (var fieldName in row.Keys)
+                        {
+                            if (!originalColumnNames.Contains(fieldName))
+                            {
+                                allFieldNames.Add(fieldName);
+                            }
+                        }
+                    }
                 }
             }
 
@@ -587,6 +678,109 @@ namespace CSExcelConverter.Services
                     return i;
             }
             return -1; // 没有找到顶级冒号
+        }
+
+        /// <summary>
+        /// 根据值推断数据类型
+        /// </summary>
+        /// <param name="value">要推断类型的值</param>
+        /// <returns>推断出的类型字符串</returns>
+        private string InferType(object? value)
+        {
+            return value switch
+            {
+                null => "string",
+                int => "int",
+                float => "float",
+                double => "double",
+                bool => "bool",
+                string => "string",
+                _ => "string" // 默认为字符串类型
+            };
+        }
+
+        /// <summary>
+        /// 格式化字段值（专门用于AdditionalField）
+        /// </summary>
+        /// <param name="value">字段值</param>
+        /// <param name="fieldType">字段类型</param>
+        /// <returns>格式化后的值</returns>
+        private string FormatValueForField(object? value, string fieldType)
+        {
+            if (value == null)
+                return "null";
+
+            // 处理ImmutableArray类型
+            if (fieldType.StartsWith("ImmutableArray<"))
+            {
+                if (value is Array array)
+                {
+                    var elementType = ExtractGenericType(fieldType);
+                    var items = new List<string>();
+                    
+                    foreach (var item in array)
+                    {
+                        items.Add(FormatValue(item, elementType));
+                    }
+                    
+                    return $"ImmutableArray.Create({string.Join(", ", items)})";
+                }
+            }
+            
+            // 其他类型使用原有的FormatValue方法
+            return FormatValue(value, fieldType);
+        }
+
+        /// <summary>
+        /// 提取泛型类型参数
+        /// </summary>
+        /// <param name="genericType">泛型类型字符串，如"ImmutableArray&lt;string&gt;"</param>
+        /// <returns>类型参数，如"string"</returns>
+        private string ExtractGenericType(string genericType)
+        {
+            var start = genericType.IndexOf('<');
+            var end = genericType.LastIndexOf('>');
+            
+            if (start > 0 && end > start)
+            {
+                return genericType.Substring(start + 1, end - start - 1);
+            }
+            
+            return "object";
+        }
+
+        /// <summary>
+        /// 生成额外的字段成员
+        /// </summary>
+        /// <param name="code">代码StringBuilder</param>
+        /// <param name="additionalFields">额外字段字典</param>
+        private void GenerateAdditionalFields(StringBuilder code, Dictionary<string, AdditionalField> additionalFields)
+        {
+            if (!additionalFields.Any())
+                return;
+
+            code.AppendLine();
+            code.AppendLine("        // 后处理添加的字段");
+
+            foreach (var kvp in additionalFields.OrderBy(x => x.Key))
+            {
+                var fieldName = kvp.Key;
+                var field = kvp.Value;
+
+                // 添加注释
+                if (!string.IsNullOrEmpty(field.Comment))
+                {
+                    code.AppendLine($"        /// <summary>");
+                    code.AppendLine($"        /// {field.Comment}");
+                    code.AppendLine($"        /// </summary>");
+                }
+
+                // 生成字段声明
+                var modifier = field.IsConstant ? "const" : (field.IsReadOnly ? "static readonly" : "static");
+                var formattedValue = FormatValueForField(field.Value, field.Type);
+                
+                code.AppendLine($"        public {modifier} {field.Type} {fieldName} = {formattedValue};");
+            }
         }
     }
 }

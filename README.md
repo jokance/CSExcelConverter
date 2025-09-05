@@ -12,6 +12,7 @@
 - **字段常量优化**：自动生成字段名常量，减少内存占用
 - **空值跳过**：自动跳过空值字段，生成更简洁的代码
 - **列过滤**：以#开头的列将被自动跳过
+- **PostProcess后处理系统**：支持自定义数据转换和类成员添加
 
 ### 数据类型支持
 
@@ -407,15 +408,183 @@ Excel表格示例：
 - **键值字段**：确保作为字典键的字段值唯一
 - **配置名称**：确保配置项名称不冲突
 
+## PostProcess 后处理系统
+
+### 概述
+
+PostProcess系统允许用户通过自定义后处理文件对导出的数据进行二次处理，实现数据转换、验证和增强功能。
+
+### 使用方法
+
+#### 1. 创建后处理文件
+
+在项目根目录下的`PostProcess/`目录中创建后处理文件，命名格式为：`{导出文件名}_PostProcess.cs`
+
+**示例：**
+- 导出文件 `InfoNpc.cs` → 后处理文件 `InfoNpc_PostProcess.cs`  
+- 导出文件 `ItemConfig.cs` → 后处理文件 `ItemConfig_PostProcess.cs`
+
+#### 2. 实现IPostProcessor接口
+
+```csharp
+using CSExcelConverter.Models;
+
+namespace CSExcelConverter.PostProcess
+{
+    public class InfoNpc_PostProcess : IPostProcessor
+    {
+        public PostProcessResult ProcessDictData(string className, 
+            Dictionary<string, List<Dictionary<string, object?>>> data, 
+            ExportTarget target)
+        {
+            var result = new PostProcessResult();
+            
+            // 克隆数据避免修改原始数据
+            var processedData = CloneData(data);
+            
+            // 数据处理逻辑...
+            
+            return result;
+        }
+        
+        // 实现其他接口方法...
+    }
+}
+```
+
+### 功能特性
+
+#### 数据修改
+
+```csharp
+// 修改特定记录的值
+if (processedData.ContainsKey("NPC"))
+{
+    foreach (var row in processedData["NPC"])
+    {
+        if (row["id"]?.ToString() == "1002")
+        {
+            row["name"] = "李四"; // 修改1002号NPC的名称
+        }
+    }
+}
+```
+
+#### 添加计算字段
+
+```csharp
+// 为所有记录添加计算字段
+foreach (var sheetData in processedData.Values)
+{
+    foreach (var row in sheetData)
+    {
+        // 基于年龄添加是否成年字段
+        if (row.ContainsKey("age") && row["age"] is int age)
+        {
+            row["isAdult"] = age >= 18;
+        }
+        
+        // 添加处理标记
+        row["processedBy"] = "PostProcessor";
+    }
+}
+```
+
+#### 两种方式添加类成员
+
+**方式1：字典方式（推荐）**
+```csharp
+// 简洁易用的字典方式
+result.AdditionalFields["MAX_LEVEL"] = new AdditionalField
+{
+    Type = "int",
+    Value = 100,
+    IsConstant = true,
+    Comment = "最大等级限制"
+};
+
+result.AdditionalFields["NPC_NAMES"] = new AdditionalField
+{
+    Type = "ImmutableArray<string>",
+    Value = new string[] { "张三", "李四" },
+    IsReadOnly = true,
+    Comment = "NPC名称列表"
+};
+```
+
+**生成结果：**
+```csharp
+/// <summary>
+/// 最大等级限制
+/// </summary>
+public const int MAX_LEVEL = 100;
+
+/// <summary>
+/// NPC名称列表
+/// </summary>
+public static readonly ImmutableArray<string> NPC_NAMES = ImmutableArray.Create("张三", "李四");
+```
+
+**方式2：传统逐行方式**
+```csharp
+// 适合复杂方法和自定义逻辑
+result.AdditionalMembers.Add("/// <summary>");
+result.AdditionalMembers.Add("/// 检查NPC是否有效");
+result.AdditionalMembers.Add("/// </summary>");
+result.AdditionalMembers.Add("public static bool IsValidNpc(int npcId)");
+result.AdditionalMembers.Add("{");
+result.AdditionalMembers.Add("    return npcId > 0 && NPC.ContainsKey(npcId);");
+result.AdditionalMembers.Add("}");
+```
+
+### 支持的字段类型
+
+- **基础类型**: `int`, `string`, `bool`, `float`, `double`
+- **集合类型**: `ImmutableArray<T>` (自动格式化)
+- **字段修饰符**:
+  - `const` (IsConstant = true)
+  - `static readonly` (IsReadOnly = true, 默认)
+  - `static` (IsReadOnly = false)
+
+### 应用场景
+
+- **数据转换**: 修改特定字段值，格式转换
+- **计算字段**: 基于现有数据生成新字段
+- **数据验证**: 添加数据校验逻辑
+- **辅助方法**: 生成便捷的查询和操作方法
+- **常量定义**: 添加业务相关的常量和配置
+- **集合预处理**: 预计算常用的数据集合
+
+### 执行时机
+
+当导出工具检测到对应的后处理文件时，会自动：
+
+1. **动态编译**: 使用Roslyn编译器编译后处理文件
+2. **数据处理**: 对每个导出目标（客户端/服务端）分别执行后处理
+3. **代码生成**: 将处理后的数据和额外成员整合到最终的C#代码中
+4. **错误处理**: 如果后处理失败，会显示详细错误信息但不影响基础导出
+
 ## 依赖环境
 
 - **.NET 9.0**: 运行时环境
 - **EPPlus**: 用于读取Excel文件
+- **Microsoft.CodeAnalysis.CSharp**: Roslyn编译器，用于PostProcess动态编译
 - **跨平台支持**: Windows, macOS, Linux
 
 ## 更新日志
 
-### v2.2 最新功能
+### v3.0 最新功能 - PostProcess后处理系统
+- ✅ **PostProcess后处理系统**：支持自定义数据转换和类成员添加
+- ✅ **动态编译**：使用Roslyn编译器动态编译后处理文件
+- ✅ **数据修改**：修改特定记录值，添加计算字段
+- ✅ **字典式类成员添加**：通过AdditionalFields简洁添加常量和字段
+- ✅ **传统式类成员添加**：通过AdditionalMembers添加复杂方法和逻辑
+- ✅ **自动字段常量生成**：自动为后处理添加的字段生成常量
+- ✅ **多种字段类型支持**：const、static readonly、static修饰符
+- ✅ **ImmutableArray自动格式化**：智能处理集合类型格式化
+- ✅ **错误处理机制**：后处理失败不影响基础导出功能
+
+### v2.2 功能
 - ✅ **唯一性约束支持 (#unique)**：类型后缀加#unique修饰符
 - ✅ 实时唯一性验证：导出时检查数据唯一性，发现重复立即报错
 - ✅ 精确错误定位：准确显示重复数据的行号和具体值
