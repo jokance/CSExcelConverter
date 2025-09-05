@@ -75,19 +75,50 @@ namespace CSExcelConverter
             var sheetColumns = new Dictionary<string, List<DictColumn>>();
             var sheetData = new Dictionary<string, List<Dictionary<string, object?>>>();
 
+            // 检查是否使用多源文件模式
+            var sourceFiles = excelReader.ParseSources(config.Sources);
+            
             foreach (var mapping in mappings)
             {
-                var sheet = package.Workbook.Worksheets[mapping.SheetName];
-                if (sheet == null)
-                {
-                    Console.WriteLine($"警告: 找不到工作表 '{mapping.SheetName}'");
-                    continue;
-                }
-
-                Console.WriteLine($"读取Dict工作表: {mapping.SheetName}");
+                List<DictColumn> columns;
+                List<Dictionary<string, object?>> data;
                 
-                var columns = excelReader.ReadDictColumns(sheet);
-                var data = excelReader.ReadDictData(sheet, columns);
+                if (sourceFiles.Any())
+                {
+                    // 多源文件模式：从第一个源文件读取列定义，然后从所有源文件（包括当前文件）读取数据
+                    Console.WriteLine($"使用多源文件模式读取Dict工作表: {mapping.SheetName}");
+                    
+                    var firstSourcePath = Path.Combine(Path.GetDirectoryName(package.File.FullName) ?? "", sourceFiles.First());
+                    using var firstSourcePackage = new ExcelPackage(new FileInfo(firstSourcePath));
+                    var firstSheet = firstSourcePackage.Workbook.Worksheets[mapping.SheetName];
+                    
+                    if (firstSheet == null)
+                    {
+                        Console.WriteLine($"警告: 在第一个源文件中找不到工作表 '{mapping.SheetName}'");
+                        continue;
+                    }
+                    
+                    columns = excelReader.ReadDictColumns(firstSheet);
+                    
+                    // 获取当前文件的对应sheet
+                    var currentSheet = package.Workbook.Worksheets[mapping.SheetName];
+                    data = excelReader.ReadMultipleSourcesDictData(package.File.FullName, sourceFiles, mapping.SheetName, columns, currentSheet);
+                }
+                else
+                {
+                    // 单文件模式：从当前Excel文件读取
+                    var sheet = package.Workbook.Worksheets[mapping.SheetName];
+                    if (sheet == null)
+                    {
+                        Console.WriteLine($"警告: 找不到工作表 '{mapping.SheetName}'");
+                        continue;
+                    }
+
+                    Console.WriteLine($"读取Dict工作表: {mapping.SheetName}");
+                    
+                    columns = excelReader.ReadDictColumns(sheet);
+                    data = excelReader.ReadDictData(sheet, columns);
+                }
                 
                 sheetColumns[mapping.SheetName] = columns;
                 sheetData[mapping.SheetName] = data;
@@ -109,20 +140,37 @@ namespace CSExcelConverter
         {
             var allConstants = new List<ConstData>();
 
+            // 检查是否使用多源文件模式
+            var sourceFiles = excelReader.ParseSources(config.Sources);
+
             foreach (var mapping in mappings)
             {
-                var sheet = package.Workbook.Worksheets[mapping.SheetName];
-                if (sheet == null)
+                List<ConstData> constants;
+                
+                if (sourceFiles.Any())
                 {
-                    Console.WriteLine($"警告: 找不到工作表 '{mapping.SheetName}'");
-                    continue;
+                    // 多源文件模式
+                    Console.WriteLine($"使用多源文件模式读取Const工作表: {mapping.SheetName}");
+                    
+                    // 获取当前文件的对应sheet
+                    var currentSheet = package.Workbook.Worksheets[mapping.SheetName];
+                    constants = excelReader.ReadMultipleSourcesConstData(package.File.FullName, sourceFiles, mapping.SheetName, currentSheet);
                 }
+                else
+                {
+                    // 单文件模式
+                    var sheet = package.Workbook.Worksheets[mapping.SheetName];
+                    if (sheet == null)
+                    {
+                        Console.WriteLine($"警告: 找不到工作表 '{mapping.SheetName}'");
+                        continue;
+                    }
 
-                Console.WriteLine($"读取Const工作表: {mapping.SheetName}");
+                    Console.WriteLine($"读取Const工作表: {mapping.SheetName}");
+                    constants = excelReader.ReadConstData(sheet);
+                }
                 
-                var constants = excelReader.ReadConstData(sheet);
                 allConstants.AddRange(constants);
-                
                 Console.WriteLine($"  - 常量数: {constants.Count}");
             }
 
@@ -140,19 +188,50 @@ namespace CSExcelConverter
             var sheetColumns = new Dictionary<string, List<DictColumn>>();
             var sheetData = new Dictionary<string, Dictionary<object, Dictionary<object, Dictionary<string, object?>>>>();
 
+            // 检查是否使用多源文件模式
+            var sourceFiles = excelReader.ParseSources(config.Sources);
+
             foreach (var mapping in mappings)
             {
-                var sheet = package.Workbook.Worksheets[mapping.SheetName];
-                if (sheet == null)
-                {
-                    Console.WriteLine($"警告: 找不到工作表 '{mapping.SheetName}'");
-                    continue;
-                }
-
-                Console.WriteLine($"读取MulDict工作表: {mapping.SheetName}");
+                List<DictColumn> columns;
+                Dictionary<object, Dictionary<object, Dictionary<string, object?>>> data;
                 
-                var columns = excelReader.ReadDictColumns(sheet);
-                var data = excelReader.ReadMulDictData(sheet, columns);
+                if (sourceFiles.Any())
+                {
+                    // 多源文件模式：从第一个源文件读取列定义，然后从所有源文件（包括当前文件）读取数据
+                    Console.WriteLine($"使用多源文件模式读取MulDict工作表: {mapping.SheetName}");
+                    
+                    var firstSourcePath = Path.Combine(Path.GetDirectoryName(package.File.FullName) ?? "", sourceFiles.First());
+                    using var firstSourcePackage = new ExcelPackage(new FileInfo(firstSourcePath));
+                    var firstSheet = firstSourcePackage.Workbook.Worksheets[mapping.SheetName];
+                    
+                    if (firstSheet == null)
+                    {
+                        Console.WriteLine($"警告: 在第一个源文件中找不到工作表 '{mapping.SheetName}'");
+                        continue;
+                    }
+                    
+                    columns = excelReader.ReadDictColumns(firstSheet);
+                    
+                    // 获取当前文件的对应sheet
+                    var currentSheet = package.Workbook.Worksheets[mapping.SheetName];
+                    data = excelReader.ReadMultipleSourcesMulDictData(package.File.FullName, sourceFiles, mapping.SheetName, columns, currentSheet);
+                }
+                else
+                {
+                    // 单文件模式：从当前Excel文件读取
+                    var sheet = package.Workbook.Worksheets[mapping.SheetName];
+                    if (sheet == null)
+                    {
+                        Console.WriteLine($"警告: 找不到工作表 '{mapping.SheetName}'");
+                        continue;
+                    }
+
+                    Console.WriteLine($"读取MulDict工作表: {mapping.SheetName}");
+                    
+                    columns = excelReader.ReadDictColumns(sheet);
+                    data = excelReader.ReadMulDictData(sheet, columns);
+                }
                 
                 sheetColumns[mapping.SheetName] = columns;
                 sheetData[mapping.SheetName] = data;

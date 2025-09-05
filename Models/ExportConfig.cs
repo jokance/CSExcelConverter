@@ -21,6 +21,7 @@ namespace CSExcelConverter.Models
         public string SheetMappings { get; set; } = string.Empty;
         public string FileName { get; set; } = string.Empty;
         public string? ExtraParams { get; set; }
+        public string? Sources { get; set; }
     }
 
     public class SheetMapping

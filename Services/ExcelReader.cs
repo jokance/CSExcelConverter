@@ -31,6 +31,7 @@ namespace CSExcelConverter.Services
                 var mappingValue = settingSheet.Cells[row, 3].Text?.Trim();
                 var fileNameValue = settingSheet.Cells[row, 4].Text?.Trim();
                 var extraParamsValue = settingSheet.Cells[row, 5].Text?.Trim();
+                var sourcesValue = settingSheet.Cells[row, 6].Text?.Trim();
 
                 if (string.IsNullOrEmpty(targetValue) || string.IsNullOrEmpty(modeValue))
                     continue;
@@ -41,13 +42,33 @@ namespace CSExcelConverter.Services
                     Mode = ParseExportMode(modeValue),
                     SheetMappings = mappingValue ?? string.Empty,
                     FileName = fileNameValue ?? string.Empty,
-                    ExtraParams = string.IsNullOrEmpty(extraParamsValue) ? null : extraParamsValue
+                    ExtraParams = string.IsNullOrEmpty(extraParamsValue) ? null : extraParamsValue,
+                    Sources = string.IsNullOrEmpty(sourcesValue) ? null : sourcesValue
                 };
 
                 configs.Add(config);
             }
 
             return configs;
+        }
+
+        public List<string> ParseSources(string? sourcesText)
+        {
+            var sources = new List<string>();
+            if (string.IsNullOrEmpty(sourcesText))
+                return sources;
+
+            var parts = sourcesText.Split(',', StringSplitOptions.RemoveEmptyEntries);
+            foreach (var part in parts)
+            {
+                var trimmedPart = part.Trim();
+                if (!string.IsNullOrEmpty(trimmedPart))
+                {
+                    sources.Add(trimmedPart);
+                }
+            }
+
+            return sources;
         }
 
         public List<SheetMapping> ParseSheetMappings(string mappingText, ExportMode mode)
@@ -114,17 +135,75 @@ namespace CSExcelConverter.Services
             return columns;
         }
 
+        public List<Dictionary<string, object?>> ReadMultipleSourcesDictData(string baseExcelPath, List<string> sourceFiles, string sheetName, List<DictColumn> columns, ExcelWorksheet? currentSheet = null)
+        {
+            var allData = new List<Dictionary<string, object?>>();
+            var uniqueTrackers = new Dictionary<string, HashSet<object>>();
+            
+            // 初始化唯一性跟踪器
+            foreach (var column in columns.Where(c => c.IsUnique))
+            {
+                uniqueTrackers[column.Name] = new HashSet<object>();
+            }
+
+            // 首先读取当前Excel文件中的数据（如果存在）
+            if (currentSheet != null)
+            {
+                Console.WriteLine($"读取当前文件中的工作表: {sheetName}");
+                var currentData = ReadDictDataFromSheet(currentSheet, columns, uniqueTrackers);
+                allData.AddRange(currentData);
+                Console.WriteLine($"  - 从当前文件读取了 {currentData.Count} 行数据");
+            }
+
+            var baseDirectory = Path.GetDirectoryName(baseExcelPath) ?? "";
+            
+            foreach (var sourceFile in sourceFiles)
+            {
+                var sourceFilePath = Path.Combine(baseDirectory, sourceFile);
+                
+                if (!File.Exists(sourceFilePath))
+                {
+                    Console.WriteLine($"警告: 源文件 '{sourceFilePath}' 不存在，跳过");
+                    continue;
+                }
+
+                Console.WriteLine($"读取源文件: {sourceFile}");
+                
+                using var package = new ExcelPackage(new FileInfo(sourceFilePath));
+                var sheet = package.Workbook.Worksheets[sheetName];
+                
+                if (sheet == null)
+                {
+                    Console.WriteLine($"警告: 在文件 '{sourceFile}' 中找不到工作表 '{sheetName}'，跳过");
+                    continue;
+                }
+
+                var fileData = ReadDictDataFromSheet(sheet, columns, uniqueTrackers);
+                allData.AddRange(fileData);
+                
+                Console.WriteLine($"  - 从 {sourceFile} 读取了 {fileData.Count} 行数据");
+            }
+
+            Console.WriteLine($"总共合并了 {allData.Count} 行数据");
+            return allData;
+        }
+
         public List<Dictionary<string, object?>> ReadDictData(ExcelWorksheet sheet, List<DictColumn> columns)
         {
-            var data = new List<Dictionary<string, object?>>();
-            if (sheet.Dimension == null || sheet.Dimension.Rows < 5)
-                return data;
-
             var uniqueTrackers = new Dictionary<string, HashSet<object>>();
             foreach (var column in columns.Where(c => c.IsUnique))
             {
                 uniqueTrackers[column.Name] = new HashSet<object>();
             }
+            
+            return ReadDictDataFromSheet(sheet, columns, uniqueTrackers);
+        }
+
+        private List<Dictionary<string, object?>> ReadDictDataFromSheet(ExcelWorksheet sheet, List<DictColumn> columns, Dictionary<string, HashSet<object>> uniqueTrackers)
+        {
+            var data = new List<Dictionary<string, object?>>();
+            if (sheet.Dimension == null || sheet.Dimension.Rows < 5)
+                return data;
 
             for (int row = 5; row <= sheet.Dimension.Rows; row++)
             {
@@ -166,7 +245,98 @@ namespace CSExcelConverter.Services
             return data;
         }
 
+        public Dictionary<object, Dictionary<object, Dictionary<string, object?>>> ReadMultipleSourcesMulDictData(string baseExcelPath, List<string> sourceFiles, string sheetName, List<DictColumn> columns, ExcelWorksheet? currentSheet = null)
+        {
+            var allData = new Dictionary<object, Dictionary<object, Dictionary<string, object?>>>();
+            var uniqueTrackers = new Dictionary<string, HashSet<object>>();
+            
+            // 初始化唯一性跟踪器
+            foreach (var column in columns.Where(c => c.IsUnique))
+            {
+                uniqueTrackers[column.Name] = new HashSet<object>();
+            }
+
+            // 首先读取当前Excel文件中的数据（如果存在）
+            if (currentSheet != null)
+            {
+                Console.WriteLine($"读取当前文件中的工作表: {sheetName}");
+                var currentData = ReadMulDictDataFromSheet(currentSheet, columns, uniqueTrackers);
+                
+                // 合并当前文件的数据
+                foreach (var primaryKey in currentData.Keys)
+                {
+                    if (!allData.ContainsKey(primaryKey))
+                    {
+                        allData[primaryKey] = new Dictionary<object, Dictionary<string, object?>>();
+                    }
+                    
+                    foreach (var secondaryKey in currentData[primaryKey].Keys)
+                    {
+                        allData[primaryKey][secondaryKey] = currentData[primaryKey][secondaryKey];
+                    }
+                }
+                
+                Console.WriteLine($"  - 从当前文件读取了 {currentData.Count} 个主键的数据");
+            }
+
+            var baseDirectory = Path.GetDirectoryName(baseExcelPath) ?? "";
+            
+            foreach (var sourceFile in sourceFiles)
+            {
+                var sourceFilePath = Path.Combine(baseDirectory, sourceFile);
+                
+                if (!File.Exists(sourceFilePath))
+                {
+                    Console.WriteLine($"警告: 源文件 '{sourceFilePath}' 不存在，跳过");
+                    continue;
+                }
+
+                Console.WriteLine($"读取源文件: {sourceFile}");
+                
+                using var package = new ExcelPackage(new FileInfo(sourceFilePath));
+                var sheet = package.Workbook.Worksheets[sheetName];
+                
+                if (sheet == null)
+                {
+                    Console.WriteLine($"警告: 在文件 '{sourceFile}' 中找不到工作表 '{sheetName}'，跳过");
+                    continue;
+                }
+
+                var fileData = ReadMulDictDataFromSheet(sheet, columns, uniqueTrackers);
+                
+                // 合并数据
+                foreach (var primaryKey in fileData.Keys)
+                {
+                    if (!allData.ContainsKey(primaryKey))
+                    {
+                        allData[primaryKey] = new Dictionary<object, Dictionary<string, object?>>();
+                    }
+                    
+                    foreach (var secondaryKey in fileData[primaryKey].Keys)
+                    {
+                        allData[primaryKey][secondaryKey] = fileData[primaryKey][secondaryKey];
+                    }
+                }
+                
+                Console.WriteLine($"  - 从 {sourceFile} 读取了 {fileData.Count} 个主键的数据");
+            }
+
+            Console.WriteLine($"总共合并了 {allData.Count} 个主键的数据");
+            return allData;
+        }
+
         public Dictionary<object, Dictionary<object, Dictionary<string, object?>>> ReadMulDictData(ExcelWorksheet sheet, List<DictColumn> columns)
+        {
+            var uniqueTrackers = new Dictionary<string, HashSet<object>>();
+            foreach (var column in columns.Where(c => c.IsUnique))
+            {
+                uniqueTrackers[column.Name] = new HashSet<object>();
+            }
+            
+            return ReadMulDictDataFromSheet(sheet, columns, uniqueTrackers);
+        }
+
+        private Dictionary<object, Dictionary<object, Dictionary<string, object?>>> ReadMulDictDataFromSheet(ExcelWorksheet sheet, List<DictColumn> columns, Dictionary<string, HashSet<object>> uniqueTrackers)
         {
             var data = new Dictionary<object, Dictionary<object, Dictionary<string, object?>>>();
             if (sheet.Dimension == null || sheet.Dimension.Rows < 5 || columns.Count < 2)
@@ -174,12 +344,6 @@ namespace CSExcelConverter.Services
 
             var primaryKeyColumn = columns[0];
             var secondaryKeyColumn = columns[1];
-
-            var uniqueTrackers = new Dictionary<string, HashSet<object>>();
-            foreach (var column in columns.Where(c => c.IsUnique))
-            {
-                uniqueTrackers[column.Name] = new HashSet<object>();
-            }
 
             for (int row = 5; row <= sheet.Dimension.Rows; row++)
             {
@@ -249,6 +413,52 @@ namespace CSExcelConverter.Services
             }
 
             return data;
+        }
+
+        public List<ConstData> ReadMultipleSourcesConstData(string baseExcelPath, List<string> sourceFiles, string sheetName, ExcelWorksheet? currentSheet = null)
+        {
+            var allConstants = new List<ConstData>();
+            
+            // 首先读取当前Excel文件中的数据（如果存在）
+            if (currentSheet != null)
+            {
+                Console.WriteLine($"读取当前文件中的工作表: {sheetName}");
+                var currentConstants = ReadConstData(currentSheet);
+                allConstants.AddRange(currentConstants);
+                Console.WriteLine($"  - 从当前文件读取了 {currentConstants.Count} 个常量");
+            }
+            
+            var baseDirectory = Path.GetDirectoryName(baseExcelPath) ?? "";
+            
+            foreach (var sourceFile in sourceFiles)
+            {
+                var sourceFilePath = Path.Combine(baseDirectory, sourceFile);
+                
+                if (!File.Exists(sourceFilePath))
+                {
+                    Console.WriteLine($"警告: 源文件 '{sourceFilePath}' 不存在，跳过");
+                    continue;
+                }
+
+                Console.WriteLine($"读取源文件: {sourceFile}");
+                
+                using var package = new ExcelPackage(new FileInfo(sourceFilePath));
+                var sheet = package.Workbook.Worksheets[sheetName];
+                
+                if (sheet == null)
+                {
+                    Console.WriteLine($"警告: 在文件 '{sourceFile}' 中找不到工作表 '{sheetName}'，跳过");
+                    continue;
+                }
+
+                var fileConstants = ReadConstData(sheet);
+                allConstants.AddRange(fileConstants);
+                
+                Console.WriteLine($"  - 从 {sourceFile} 读取了 {fileConstants.Count} 个常量");
+            }
+
+            Console.WriteLine($"总共合并了 {allConstants.Count} 个常量");
+            return allConstants;
         }
 
         public List<ConstData> ReadConstData(ExcelWorksheet sheet)
