@@ -114,6 +114,7 @@ namespace CSExcelConverter.Services
             ExportTarget targetSide, string className)
         {
             code.AppendLine("using System.Collections.Generic;");
+            code.AppendLine("using System.Collections.Immutable;");
             code.AppendLine();
             code.AppendLine("namespace GameConfig");
             code.AppendLine("{");
@@ -200,6 +201,7 @@ namespace CSExcelConverter.Services
             ExportTarget targetSide, string className)
         {
             code.AppendLine("using System.Collections.Generic;");
+            code.AppendLine("using System.Collections.Immutable;");
             code.AppendLine();
             code.AppendLine("namespace GameConfig");
             code.AppendLine("{");
@@ -329,11 +331,11 @@ namespace CSExcelConverter.Services
                 var innerType = lowerType.Substring(5, lowerType.Length - 6); // 提取括号内的类型
                 return innerType switch
                 {
-                    "int" => "IReadOnlyList<int>",
-                    "float" => "IReadOnlyList<float>",
-                    "double" => "IReadOnlyList<double>",
-                    "bool" => "IReadOnlyList<bool>",
-                    _ => "IReadOnlyList<string>"
+                    "int" => "ImmutableArray<int>",
+                    "float" => "ImmutableArray<float>",
+                    "double" => "ImmutableArray<double>",
+                    "bool" => "ImmutableArray<bool>",
+                    _ => "ImmutableArray<string>"
                 };
             }
 
@@ -343,7 +345,7 @@ namespace CSExcelConverter.Services
                 "float" => "float",
                 "double" => "double",
                 "bool" => "bool",
-                "list" => "IReadOnlyList<string>", // 向后兼容
+                "list" => "ImmutableArray<string>", // 向后兼容
                 _ => "string"
             };
         }
@@ -402,7 +404,7 @@ namespace CSExcelConverter.Services
         private string FormatArray(string[] array)
         {
             var items = array.Select(item => $"\"{item}\"");
-            return $"new string[] {{ {string.Join(", ", items)} }}";
+            return $"ImmutableArray.Create({string.Join(", ", items)})";
         }
 
         private string FormatArrayOfType<T>(T[] array, string typeName)
@@ -416,16 +418,7 @@ namespace CSExcelConverter.Services
                 _ => $"\"{item}\""
             });
 
-            var csharpType = typeName switch
-            {
-                "int" => "int",
-                "float" => "float",
-                "double" => "double",
-                "bool" => "bool",
-                _ => "string"
-            };
-
-            return $"new {csharpType}[] {{ {string.Join(", ", items)} }}";
+            return $"ImmutableArray.Create({string.Join(", ", items)})";
         }
 
         private string GetClassNameFromFileName(string fileName)
