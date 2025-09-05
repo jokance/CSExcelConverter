@@ -2,7 +2,7 @@ namespace CSExcelConverter.Models
 {
     public class GlobalConfig
     {
-        public string ExcelRootDirectory { get; set; } = "./";
+        public string ExcelRootDirectory { get; set; } = "./Excel";
         public string BaseOutputPath { get; set; } = "./output";
         public string ClientSubDirectory { get; set; } = "client";
         public string ServerSubDirectory { get; set; } = "server";

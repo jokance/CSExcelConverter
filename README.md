@@ -42,6 +42,15 @@
 - `dict(keyType:valueType)`：支持任意类型组合
 - **嵌套字典**：`dict(string:dict(int:int))` 等复杂结构
 
+#### 引用类型
+- `refer(filename.sheetname.columnname)`：引用其他表格中的数据
+  - 示例：`refer(npc.NPC.type_id)` - 引用npc.xlsx文件中NPC工作表的type_id列
+  - **自动类型检测**：自动推断被引用列的实际数据类型（int、string等）
+  - **引用验证**：导入时自动验证引用值的有效性，无效值会立即报错
+  - **子目录支持**：支持在ExcelRootDirectory的子目录中查找引用文件
+  - **跨文件引用**：可以引用其他Excel文件中的任意工作表和列
+  - **同文件引用**：也可以引用当前文件中的其他工作表
+
 #### 类型修饰符
 - `#unique`：唯一性修饰符，确保该列中的所有数据都是唯一的
   - 示例：`int#unique`、`string#unique`
@@ -65,17 +74,18 @@
 
 | 行 | 说明 | 示例 |
 |---|---|---|
-| 第1行 | 说明文字 | ID, 名称, #隐藏列, 数量, 价格, 唯一编码 |
-| 第2行 | 字段名 | id, name, hidden, count, price, code |
-| 第3行 | 数据类型 | int, string, string, list(int), dict(string:float), string#unique |
-| 第4行 | 导出端 | cs, c, s, cs, c, cs |
-| 第5行+ | 数据行 | 1, "道具1", "", "10,20,30", "{\"buy\":9.99,\"sell\":4.99}", "ITEM_001" |
+| 第1行 | 说明文字 | ID, 名称, #隐藏列, 数量, 价格, 类型引用, 唯一编码 |
+| 第2行 | 字段名 | id, name, hidden, count, price, type_ref, code |
+| 第3行 | 数据类型 | int, string, string, list(int), dict(string:float), refer(types.ItemType.type_id), string#unique |
+| 第4行 | 导出端 | cs, c, s, cs, c, cs, cs |
+| 第5行+ | 数据行 | 1, "道具1", "", "10,20,30", "{\"buy\":9.99,\"sell\":4.99}", 1001, "ITEM_001" |
 
 **说明**：
 - 以#开头的列（如"#隐藏列"）将被自动跳过
 - 空值字段不会出现在生成的代码中
 - list类型用逗号分隔：`"10,20,30"`
 - dict类型使用JSON格式：`"{\"key\":value}"`
+- refer类型自动检测被引用列的数据类型，在上例中type_ref字段会变成int类型
 - 带`#unique`修饰符的列将进行唯一性验证，如发现重复值会立即抛出异常
 
 ### Const模式工作表格式
@@ -335,6 +345,78 @@ Excel单元格值: {"bonus":{"1":10,"2":20}}
     ["bonus"] = new Dictionary<int, int> { [1] = 10, [2] = 20 } 
 }
 ```
+
+### Refer类型使用
+
+#### 基本语法
+```
+Excel列类型: refer(filename.sheetname.columnname)
+```
+
+#### 实际示例
+
+**1. 跨文件引用**
+```
+文件结构：
+├── config.xlsx           # 主配置文件
+├── Excel/
+│   ├── npc/
+│   │   └── npc_data.xlsx # NPC数据文件
+│   └── items.xlsx        # 物品数据文件
+
+config.xlsx 中的配置：
+字段名: npc_type
+数据类型: refer(npc_data.NPC.type_id)
+数据值: 1001
+
+系统会：
+1. 在Excel/子目录中找到 npc_data.xlsx
+2. 读取NPC工作表的type_id列
+3. 检测type_id列的数据类型（如int）
+4. 验证1001是否存在于type_id列中
+5. 生成时使用int类型：[NPC_TYPE] = 1001
+```
+
+**2. 同文件引用**
+```
+在同一个Excel文件中引用其他工作表：
+数据类型: refer(config.ItemTypes.id)
+// 引用当前文件中ItemTypes工作表的id列
+```
+
+#### 目录搜索策略
+
+系统会按以下优先级查找引用文件：
+
+1. **ExcelRootDirectory递归搜索** (默认./Excel)
+   - 在Excel目录及其所有子目录中查找
+   - 支持任意深度的嵌套目录结构
+
+2. **当前Excel文件目录**
+   - 在当前处理的Excel文件所在目录查找
+
+3. **当前工作目录**
+   - 在程序运行的根目录查找
+
+#### 错误处理
+
+**引用文件不存在：**
+```
+警告: 无法找到引用的工作表或数据 npc_data.xlsx#NPC.type_id
+```
+
+**引用值无效：**
+```
+错误: 字段 'npc_type' 在第 5 行存在无效引用值: 9999，
+请检查 npc_data.xlsx#NPC.type_id
+```
+
+#### 适用场景
+
+- **外键关系**：物品引用物品类型、NPC引用NPC类型
+- **配置层级**：子配置引用主配置的ID
+- **数据完整性**：确保引用关系的有效性
+- **分表管理**：大型配置分散在多个文件中管理
 
 ## 高级功能
 
@@ -646,7 +728,18 @@ result.AdditionalMembers.Add("}");
 
 ## 更新日志
 
-### v3.1 最新功能 - 多文件合并系统
+### v3.2 最新功能 - 引用类型系统
+- ✅ **refer类型支持**：`refer(filename.sheetname.columnname)` 语法引用其他表格数据
+- ✅ **自动类型推断**：自动检测被引用列的实际数据类型（int/string/float等）
+- ✅ **引用验证**：导入时验证引用值的有效性，无效值立即报错并指明位置
+- ✅ **子目录支持**：支持在ExcelRootDirectory的任意子目录中搜索引用文件
+- ✅ **跨文件引用**：可以引用其他Excel文件中的任意工作表和列
+- ✅ **同文件引用**：支持引用当前文件中的其他工作表
+- ✅ **多级搜索策略**：ExcelRootDirectory递归搜索 → 当前文件目录 → 工作目录
+- ✅ **智能缓存**：构建引用数据缓存，提高验证效率
+- ✅ **详细错误信息**：引用失败时提供精确的文件、工作表、列信息
+
+### v3.1 功能 - 多文件合并系统
 - ✅ **多文件合并功能**：支持从多个Excel文件读取数据并合并到一个字典
 - ✅ **当前文件优先读取**：自动读取配置文件本身的对应sheet数据
 - ✅ **灵活的源文件配置**：通过#Setting表第6列配置多个源文件

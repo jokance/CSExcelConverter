@@ -117,7 +117,7 @@ namespace CSExcelConverter
                     Console.WriteLine($"读取Dict工作表: {mapping.SheetName}");
                     
                     columns = excelReader.ReadDictColumns(sheet);
-                    data = excelReader.ReadDictData(sheet, columns);
+                    data = excelReader.ReadDictData(sheet, columns, package.File.FullName, globalConfig.ExcelRootDirectory);
                 }
                 
                 sheetColumns[mapping.SheetName] = columns;

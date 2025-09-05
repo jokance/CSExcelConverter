@@ -39,6 +39,15 @@ namespace CSExcelConverter.Models
         public int ExcelColumnIndex { get; set; }
         public bool IsUnique { get; set; } = false;
         public string BaseType { get; set; } = string.Empty;
+        public ReferenceInfo? ReferenceInfo { get; set; }
+    }
+
+    public class ReferenceInfo
+    {
+        public string ExcelFileName { get; set; } = string.Empty;
+        public string SheetName { get; set; } = string.Empty;
+        public string ColumnName { get; set; } = string.Empty;
+        public string ReferencedType { get; set; } = string.Empty;
     }
 
     public class ConstData

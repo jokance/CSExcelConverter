@@ -117,7 +117,7 @@ namespace CSExcelConverter.Services
                 if (!string.IsNullOrEmpty(descCell) && descCell.StartsWith("#"))
                     continue;
 
-                var (baseType, isUnique) = ParseTypeWithModifiers(typeCell ?? "string");
+                var (baseType, isUnique, referenceInfo) = ParseTypeWithModifiers(typeCell ?? "string");
                 
                 var column = new DictColumn
                 {
@@ -126,7 +126,8 @@ namespace CSExcelConverter.Services
                     BaseType = baseType,
                     IsUnique = isUnique,
                     Target = ParseExportTarget(targetCell ?? "cs"),
-                    ExcelColumnIndex = col
+                    ExcelColumnIndex = col,
+                    ReferenceInfo = referenceInfo
                 };
 
                 columns.Add(column);
@@ -150,7 +151,7 @@ namespace CSExcelConverter.Services
             if (currentSheet != null)
             {
                 Console.WriteLine($"读取当前文件中的工作表: {sheetName}");
-                var currentData = ReadDictDataFromSheet(currentSheet, columns, uniqueTrackers);
+                var currentData = ReadDictDataFromSheet(currentSheet, columns, uniqueTrackers, null);
                 allData.AddRange(currentData);
                 Console.WriteLine($"  - 从当前文件读取了 {currentData.Count} 行数据");
             }
@@ -178,7 +179,7 @@ namespace CSExcelConverter.Services
                     continue;
                 }
 
-                var fileData = ReadDictDataFromSheet(sheet, columns, uniqueTrackers);
+                var fileData = ReadDictDataFromSheet(sheet, columns, uniqueTrackers, null);
                 allData.AddRange(fileData);
                 
                 Console.WriteLine($"  - 从 {sourceFile} 读取了 {fileData.Count} 行数据");
@@ -188,7 +189,7 @@ namespace CSExcelConverter.Services
             return allData;
         }
 
-        public List<Dictionary<string, object?>> ReadDictData(ExcelWorksheet sheet, List<DictColumn> columns)
+        public List<Dictionary<string, object?>> ReadDictData(ExcelWorksheet sheet, List<DictColumn> columns, string excelFilePath = "", string? excelRootDirectory = null)
         {
             var uniqueTrackers = new Dictionary<string, HashSet<object>>();
             foreach (var column in columns.Where(c => c.IsUnique))
@@ -196,10 +197,23 @@ namespace CSExcelConverter.Services
                 uniqueTrackers[column.Name] = new HashSet<object>();
             }
             
-            return ReadDictDataFromSheet(sheet, columns, uniqueTrackers);
+            // 对于包含引用的列，先构建引用数据缓存
+            var referenceCache = BuildReferenceCache(columns, sheet, excelFilePath, excelRootDirectory);
+            
+            // 缓存构建后，更新包含引用的列的BaseType
+            foreach (var column in columns.Where(c => c.ReferenceInfo != null))
+            {
+                if (column.ReferenceInfo != null)
+                {
+                    column.BaseType = column.ReferenceInfo.ReferencedType;
+                    Console.WriteLine($"检测到引用类型: {column.Name} -> {column.BaseType}");
+                }
+            }
+            
+            return ReadDictDataFromSheet(sheet, columns, uniqueTrackers, referenceCache);
         }
 
-        private List<Dictionary<string, object?>> ReadDictDataFromSheet(ExcelWorksheet sheet, List<DictColumn> columns, Dictionary<string, HashSet<object>> uniqueTrackers)
+        private List<Dictionary<string, object?>> ReadDictDataFromSheet(ExcelWorksheet sheet, List<DictColumn> columns, Dictionary<string, HashSet<object>> uniqueTrackers, Dictionary<string, HashSet<object>>? referenceCache = null)
         {
             var data = new List<Dictionary<string, object?>>();
             if (sheet.Dimension == null || sheet.Dimension.Rows < 5)
@@ -220,6 +234,19 @@ namespace CSExcelConverter.Services
                         hasData = true;
                         var convertedValue = ConvertValue(cellValue, column.BaseType);
                         rowData[column.Name] = convertedValue;
+
+                        // 验证引用
+                        if (column.ReferenceInfo != null && referenceCache != null)
+                        {
+                            var cacheKey = $"{column.ReferenceInfo.ExcelFileName}.{column.ReferenceInfo.SheetName}.{column.ReferenceInfo.ColumnName}";
+                            if (referenceCache.TryGetValue(cacheKey, out var validValues))
+                            {
+                                if (!validValues.Contains(cellValue))
+                                {
+                                    throw new InvalidOperationException($"字段 '{column.Name}' 在第 {row} 行存在无效引用值: {cellValue}，请检查 {column.ReferenceInfo.ExcelFileName}#{column.ReferenceInfo.SheetName}.{column.ReferenceInfo.ColumnName}");
+                                }
+                            }
+                        }
 
                         if (column.IsUnique && convertedValue != null)
                         {
@@ -724,20 +751,236 @@ namespace CSExcelConverter.Services
             return -1;
         }
 
-        private (string baseType, bool isUnique) ParseTypeWithModifiers(string type)
+        private (string baseType, bool isUnique, ReferenceInfo? referenceInfo) ParseTypeWithModifiers(string type)
         {
             if (string.IsNullOrEmpty(type))
-                return ("string", false);
+                return ("string", false, null);
+
+            // 首先检查是否是 refer 类型
+            if (type.ToLower().StartsWith("refer(") && type.EndsWith(")"))
+            {
+                var referenceInfo = ParseReferenceType(type);
+                if (referenceInfo != null)
+                {
+                    // refer类型的基础类型将在BuildReferenceCache中被检测和设置
+                    return (referenceInfo.ReferencedType, false, referenceInfo);
+                }
+            }
 
             var hashIndex = type.IndexOf('#');
             if (hashIndex == -1)
-                return (type, false);
+                return (type, false, null);
 
             var baseType = type.Substring(0, hashIndex);
             var modifiers = type.Substring(hashIndex + 1).ToLower();
             var isUnique = modifiers.Contains("unique");
 
-            return (baseType, isUnique);
+            return (baseType, isUnique, null);
+        }
+
+        private ReferenceInfo? ParseReferenceType(string type)
+        {
+            // 解析 refer(npc.NPC.type_id) 格式
+            var match = Regex.Match(type, @"^refer\(([^.]+)\.([^.]+)\.([^)]+)\)$", RegexOptions.IgnoreCase);
+            if (!match.Success)
+            {
+                Console.WriteLine($"警告: refer 类型格式无效: {type}，正确格式为 refer(file.sheet.column)");
+                return null;
+            }
+
+            var excelFile = match.Groups[1].Value;
+            var sheetName = match.Groups[2].Value;
+            var columnName = match.Groups[3].Value;
+
+            // 添加 .xlsx 扩展名（如果没有）
+            if (!excelFile.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
+            {
+                excelFile += ".xlsx";
+            }
+
+            return new ReferenceInfo
+            {
+                ExcelFileName = excelFile,
+                SheetName = sheetName,
+                ColumnName = columnName,
+                ReferencedType = "string" // 默认引用类型，可以后续优化为自动检测
+            };
+        }
+
+        private Dictionary<string, HashSet<object>> BuildReferenceCache(List<DictColumn> columns, ExcelWorksheet currentSheet, string currentExcelPath, string? excelRootDirectory = null)
+        {
+            var referenceCache = new Dictionary<string, HashSet<object>>();
+            
+            foreach (var column in columns.Where(c => c.ReferenceInfo != null))
+            {
+                var refInfo = column.ReferenceInfo!;
+                var cacheKey = $"{refInfo.ExcelFileName}.{refInfo.SheetName}.{refInfo.ColumnName}";
+                
+                if (referenceCache.ContainsKey(cacheKey))
+                    continue; // 已经构建过缓存
+                
+                var validValues = new HashSet<object>();
+                
+                try
+                {
+                    ExcelWorksheet? targetSheet = null;
+                    
+                    // 如果是同一个工作簿，直接获取工作表
+                    var currentFileName = string.IsNullOrEmpty(currentExcelPath) ? "" : Path.GetFileName(currentExcelPath);
+                    if (!string.IsNullOrEmpty(currentFileName) && refInfo.ExcelFileName.Equals(currentFileName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        targetSheet = currentSheet.Workbook.Worksheets[refInfo.SheetName];
+                        if (targetSheet != null)
+                        {
+                            // 读取引用表的列头，找到目标列的索引
+                            var columnIndex = FindColumnIndex(targetSheet, refInfo.ColumnName);
+                            if (columnIndex > 0)
+                            {
+                                // 获取被引用列的类型信息（从第3行类型定义行读取）
+                                var typeCell = targetSheet.Cells[3, columnIndex].Text?.Trim();
+                                if (!string.IsNullOrEmpty(typeCell))
+                                {
+                                    var (baseType, _, _) = ParseTypeWithModifiers(typeCell);
+                                    refInfo.ReferencedType = baseType; // 更新引用的实际类型
+                                }
+
+                                // 读取所有有效值
+                                for (int row = 5; row <= (targetSheet.Dimension?.Rows ?? 0); row++)
+                                {
+                                    var cellValue = targetSheet.Cells[row, columnIndex].Text?.Trim();
+                                    if (!string.IsNullOrEmpty(cellValue))
+                                    {
+                                        validValues.Add(cellValue);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        // 尝试打开引用的Excel文件，支持多种查找路径
+                        string? refFilePath = null;
+                        
+                        // 1. 优先在ExcelRootDirectory中查找（支持子目录递归搜索）
+                        if (!string.IsNullOrEmpty(excelRootDirectory) && Directory.Exists(excelRootDirectory))
+                        {
+                            refFilePath = FindExcelFileInDirectory(excelRootDirectory, refInfo.ExcelFileName);
+                        }
+                        
+                        // 2. 在当前Excel文件的目录中查找
+                        if (refFilePath == null)
+                        {
+                            var currentDir = string.IsNullOrEmpty(currentExcelPath) ? Directory.GetCurrentDirectory() : Path.GetDirectoryName(currentExcelPath) ?? "";
+                            var candidatePath = Path.Combine(currentDir, refInfo.ExcelFileName);
+                            if (File.Exists(candidatePath))
+                            {
+                                refFilePath = candidatePath;
+                            }
+                        }
+                        
+                        // 3. 在当前工作目录中查找
+                        if (refFilePath == null)
+                        {
+                            var candidatePath = Path.Combine(Directory.GetCurrentDirectory(), refInfo.ExcelFileName);
+                            if (File.Exists(candidatePath))
+                            {
+                                refFilePath = candidatePath;
+                            }
+                        }
+                        
+                        if (!string.IsNullOrEmpty(refFilePath))
+                        {
+                            using var refPackage = new ExcelPackage(new FileInfo(refFilePath));
+                            targetSheet = refPackage.Workbook.Worksheets[refInfo.SheetName];
+                            
+                            if (targetSheet != null)
+                            {
+                                // 读取引用表的列头，找到目标列的索引
+                                var columnIndex = FindColumnIndex(targetSheet, refInfo.ColumnName);
+                                if (columnIndex > 0)
+                                {
+                                    // 获取被引用列的类型信息（从第3行类型定义行读取）
+                                    var typeCell = targetSheet.Cells[3, columnIndex].Text?.Trim();
+                                    if (!string.IsNullOrEmpty(typeCell))
+                                    {
+                                        var (baseType, _, _) = ParseTypeWithModifiers(typeCell);
+                                        refInfo.ReferencedType = baseType; // 更新引用的实际类型
+                                    }
+
+                                    // 读取所有有效值
+                                    for (int row = 5; row <= (targetSheet.Dimension?.Rows ?? 0); row++)
+                                    {
+                                        var cellValue = targetSheet.Cells[row, columnIndex].Text?.Trim();
+                                        if (!string.IsNullOrEmpty(cellValue))
+                                        {
+                                            validValues.Add(cellValue);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    
+                    if (validValues.Count == 0)
+                    {
+                        Console.WriteLine($"警告: 无法找到引用的工作表或数据 {refInfo.ExcelFileName}#{refInfo.SheetName}.{refInfo.ColumnName}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"警告: 构建引用缓存失败 {cacheKey}: {ex.Message}");
+                }
+                
+                referenceCache[cacheKey] = validValues;
+                Console.WriteLine($"构建引用缓存: {cacheKey}，共 {validValues.Count} 个有效值");
+            }
+            
+            return referenceCache;
+        }
+
+        private int FindColumnIndex(ExcelWorksheet sheet, string columnName)
+        {
+            if (sheet.Dimension == null)
+                return -1;
+                
+            // 在第2行（字段名行）查找列名
+            for (int col = 1; col <= sheet.Dimension.Columns; col++)
+            {
+                var cellValue = sheet.Cells[2, col].Text?.Trim();
+                if (string.Equals(cellValue, columnName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return col;
+                }
+            }
+            
+            return -1;
+        }
+
+        private string? FindExcelFileInDirectory(string rootDirectory, string fileName)
+        {
+            try
+            {
+                // 首先在根目录中查找
+                var directPath = Path.Combine(rootDirectory, fileName);
+                if (File.Exists(directPath))
+                {
+                    return directPath;
+                }
+
+                // 递归搜索子目录
+                var foundPath = Directory.GetFiles(rootDirectory, fileName, SearchOption.AllDirectories).FirstOrDefault();
+                if (!string.IsNullOrEmpty(foundPath))
+                {
+                    Console.WriteLine($"在子目录中找到引用文件: {Path.GetRelativePath(rootDirectory, foundPath)}");
+                    return foundPath;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"搜索Excel文件时出错 {fileName} in {rootDirectory}: {ex.Message}");
+            }
+
+            return null;
         }
     }
 }

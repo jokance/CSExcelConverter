@@ -388,6 +388,12 @@ namespace CSExcelConverter.Services
         {
             var lowerType = type.ToLower();
 
+            // 处理refer(...)格式 - refer类型在生成C#代码时使用引用的基础类型，默认为string
+            if (lowerType.StartsWith("refer(") && lowerType.EndsWith(")"))
+            {
+                return "string"; // refer类型默认为string，可以后续扩展为自动检测引用类型
+            }
+
             // 处理dict(keyType:valueType)格式
             if (lowerType.StartsWith("dict(") && lowerType.EndsWith(")"))
             {
@@ -435,6 +441,12 @@ namespace CSExcelConverter.Services
                 return "null";
 
             var lowerType = type.ToLower();
+
+            // 处理refer(...)格式 - refer类型在生成值时作为string处理
+            if (lowerType.StartsWith("refer(") && lowerType.EndsWith(")"))
+            {
+                return $"\"{value}\"";
+            }
 
             // 处理dict(keyType:valueType)格式
             if (lowerType.StartsWith("dict(") && lowerType.EndsWith(")"))
