@@ -35,6 +35,10 @@ namespace CSExcelConverter
                 var excelReader = new ExcelReader();
                 var codeGenerator = new CodeGenerator();
                 
+                // Setup text ID manager for localization
+                var textIdManager = new TextIdManager(globalConfig.BaseOutputPath);
+                codeGenerator.SetTextIdManager(textIdManager);
+                
                 var configs = excelReader.ReadExportConfigs(excelPath);
                 Console.WriteLine($"找到 {configs.Count} 个导出配置");
 
@@ -60,6 +64,9 @@ namespace CSExcelConverter
                     }
                 }
 
+                // 报告TextId统计信息
+                textIdManager.ReportHashStatistics();
+                
                 Console.WriteLine("Excel导出完成!");
             }
             catch (Exception ex)
@@ -130,7 +137,7 @@ namespace CSExcelConverter
             {
                 codeGenerator.GenerateDictCode(config.FileName, mappings, sheetColumns, 
                     sheetData, config.Target, globalConfig.BaseOutputPath, 
-                    globalConfig.ClientSubDirectory, globalConfig.ServerSubDirectory);
+                    globalConfig.ClientSubDirectory, globalConfig.ServerSubDirectory, config, globalConfig);
                 Console.WriteLine($"Dict代码已生成: {config.FileName}");
             }
         }

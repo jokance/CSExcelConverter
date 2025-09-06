@@ -36,6 +36,8 @@ namespace CSExcelConverter.Services
                 if (string.IsNullOrEmpty(targetValue) || string.IsNullOrEmpty(modeValue))
                     continue;
 
+                var localizationModeValue = settingSheet.Cells[row, 7].Text?.Trim();
+
                 var config = new ExportConfig
                 {
                     Target = ParseExportTarget(targetValue),
@@ -43,7 +45,8 @@ namespace CSExcelConverter.Services
                     SheetMappings = mappingValue ?? string.Empty,
                     FileName = fileNameValue ?? string.Empty,
                     ExtraParams = string.IsNullOrEmpty(extraParamsValue) ? null : extraParamsValue,
-                    Sources = string.IsNullOrEmpty(sourcesValue) ? null : sourcesValue
+                    Sources = string.IsNullOrEmpty(sourcesValue) ? null : sourcesValue,
+                    LocalizationMode = string.IsNullOrEmpty(localizationModeValue) ? null : ParseLocalizationMode(localizationModeValue)
                 };
 
                 configs.Add(config);
@@ -117,7 +120,7 @@ namespace CSExcelConverter.Services
                 if (!string.IsNullOrEmpty(descCell) && descCell.StartsWith("#"))
                     continue;
 
-                var (baseType, isUnique, referenceInfo) = ParseTypeWithModifiers(typeCell ?? "string");
+                var (baseType, isUnique, referenceInfo, isLocalized, primaryLanguage) = ParseTypeWithModifiers(typeCell ?? "string");
                 
                 var column = new DictColumn
                 {
@@ -127,7 +130,9 @@ namespace CSExcelConverter.Services
                     IsUnique = isUnique,
                     Target = ParseExportTarget(targetCell ?? "cs"),
                     ExcelColumnIndex = col,
-                    ReferenceInfo = referenceInfo
+                    ReferenceInfo = referenceInfo,
+                    IsLocalized = isLocalized,
+                    PrimaryLanguage = primaryLanguage
                 };
 
                 columns.Add(column);
@@ -540,9 +545,29 @@ namespace CSExcelConverter.Services
             };
         }
 
+        private LocalizationMode ParseLocalizationMode(string? mode)
+        {
+            if (string.IsNullOrEmpty(mode))
+                return LocalizationMode.TextId;
+
+            return mode.ToLower() switch
+            {
+                "textid" => LocalizationMode.TextId,
+                "direct" => LocalizationMode.Direct,
+                "embedded" => LocalizationMode.Embedded,
+                _ => LocalizationMode.TextId
+            };
+        }
+
         private object? ConvertValue(string value, string type)
         {
             var lowerType = type.ToLower();
+            
+            // 处理i18n类型
+            if (lowerType.StartsWith("i18n(") && lowerType.EndsWith(")"))
+            {
+                return ParseI18nValue(value, lowerType);
+            }
             
             // 处理dict(keyType:valueType)格式
             if (lowerType.StartsWith("dict(") && lowerType.EndsWith(")"))
@@ -633,6 +658,49 @@ namespace CSExcelConverter.Services
                 "list" => new string[0], // 向后兼容
                 _ => string.Empty
             };
+        }
+
+        private object ParseI18nValue(string value, string i18nType)
+        {
+            // 解析JSON格式的多语言字符串 {"en":"Hello","zh":"你好","ja":"こんにちは"}
+            try
+            {
+                var languageDict = new Dictionary<string, string>();
+                
+                // 简化的JSON解析 - 移除外层大括号
+                var content = value.Trim();
+                if (content.StartsWith("{") && content.EndsWith("}"))
+                {
+                    content = content.Substring(1, content.Length - 2).Trim();
+                }
+                
+                if (string.IsNullOrEmpty(content))
+                    return languageDict;
+                
+                // 分割语言键值对
+                var pairs = SplitDictPairs(content);
+                foreach (var pair in pairs)
+                {
+                    var colonPos = FindTopLevelColonInExcelReader(pair);
+                    if (colonPos > 0)
+                    {
+                        var langCode = pair.Substring(0, colonPos).Trim().Trim('"');
+                        var text = pair.Substring(colonPos + 1).Trim().Trim('"');
+                        
+                        if (!string.IsNullOrEmpty(langCode) && !string.IsNullOrEmpty(text))
+                        {
+                            languageDict[langCode] = text;
+                        }
+                    }
+                }
+                
+                return languageDict;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"警告: 解析多语言字符串失败: {value}, 错误: {ex.Message}");
+                return new Dictionary<string, string>();
+            }
         }
 
         private object ParseDictValue(string value, string dictType)
@@ -751,31 +819,79 @@ namespace CSExcelConverter.Services
             return -1;
         }
 
-        private (string baseType, bool isUnique, ReferenceInfo? referenceInfo) ParseTypeWithModifiers(string type)
+        private (string baseType, bool isUnique, ReferenceInfo? referenceInfo, bool isLocalized, string primaryLanguage) ParseTypeWithModifiers(string type)
         {
             if (string.IsNullOrEmpty(type))
-                return ("string", false, null);
+                return ("string", false, null, false, "en");
 
-            // 首先检查是否是 refer 类型
-            if (type.ToLower().StartsWith("refer(") && type.EndsWith(")"))
+            var lowerType = type.ToLower();
+
+            // 检查是否是 text 类型（新的本地化文本类型）
+            if (lowerType == "text" || lowerType.StartsWith("text("))
+            {
+                var primaryLanguage = "en"; // 默认主语言
+                if (lowerType.StartsWith("text(") && lowerType.EndsWith(")"))
+                {
+                    // 解析 text(zh) 格式的主语言设置
+                    var langMatch = System.Text.RegularExpressions.Regex.Match(lowerType, @"^text\(([^)]+)\)$");
+                    if (langMatch.Success)
+                    {
+                        primaryLanguage = langMatch.Groups[1].Value.Trim();
+                    }
+                }
+                return ("string", false, null, true, primaryLanguage);
+            }
+
+            // 检查是否是 i18n 类型（保留嵌入式多语言支持）
+            if (lowerType.StartsWith("i18n(") && lowerType.EndsWith(")"))
+            {
+                return ("ImmutableDictionary<string, string>", false, null, true, "embedded");
+            }
+
+            // 检查是否是 refer 类型
+            if (lowerType.StartsWith("refer(") && lowerType.EndsWith(")"))
             {
                 var referenceInfo = ParseReferenceType(type);
                 if (referenceInfo != null)
                 {
-                    // refer类型的基础类型将在BuildReferenceCache中被检测和设置
-                    return (referenceInfo.ReferencedType, false, referenceInfo);
+                    return (referenceInfo.ReferencedType, false, referenceInfo, false, "en");
                 }
             }
 
             var hashIndex = type.IndexOf('#');
             if (hashIndex == -1)
-                return (type, false, null);
+                return (type, false, null, false, "en");
 
             var baseType = type.Substring(0, hashIndex);
             var modifiers = type.Substring(hashIndex + 1).ToLower();
             var isUnique = modifiers.Contains("unique");
 
-            return (baseType, isUnique, null);
+            return (baseType, isUnique, null, false, "en");
+        }
+
+        private List<string> ParseI18nType(string type)
+        {
+            // 解析 i18n(en,zh,ja) 格式
+            var languages = new List<string>();
+            var match = Regex.Match(type, @"^i18n\(([^)]+)\)$", RegexOptions.IgnoreCase);
+            if (!match.Success)
+            {
+                Console.WriteLine($"警告: i18n 类型格式无效: {type}，正确格式为 i18n(en,zh,ja)");
+                return languages;
+            }
+
+            var languagesStr = match.Groups[1].Value;
+            var parts = languagesStr.Split(',', StringSplitOptions.RemoveEmptyEntries);
+            foreach (var part in parts)
+            {
+                var trimmedPart = part.Trim();
+                if (!string.IsNullOrEmpty(trimmedPart))
+                {
+                    languages.Add(trimmedPart);
+                }
+            }
+
+            return languages;
         }
 
         private ReferenceInfo? ParseReferenceType(string type)
@@ -840,7 +956,7 @@ namespace CSExcelConverter.Services
                                 var typeCell = targetSheet.Cells[3, columnIndex].Text?.Trim();
                                 if (!string.IsNullOrEmpty(typeCell))
                                 {
-                                    var (baseType, _, _) = ParseTypeWithModifiers(typeCell);
+                                    var (baseType, _, _, _, _) = ParseTypeWithModifiers(typeCell);
                                     refInfo.ReferencedType = baseType; // 更新引用的实际类型
                                 }
 
@@ -903,7 +1019,7 @@ namespace CSExcelConverter.Services
                                     var typeCell = targetSheet.Cells[3, columnIndex].Text?.Trim();
                                     if (!string.IsNullOrEmpty(typeCell))
                                     {
-                                        var (baseType, _, _) = ParseTypeWithModifiers(typeCell);
+                                        var (baseType, _, _, _, _) = ParseTypeWithModifiers(typeCell);
                                         refInfo.ReferencedType = baseType; // 更新引用的实际类型
                                     }
 

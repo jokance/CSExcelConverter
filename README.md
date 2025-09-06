@@ -51,6 +51,15 @@
   - **跨文件引用**：可以引用其他Excel文件中的任意工作表和列
   - **同文件引用**：也可以引用当前文件中的其他工作表
 
+#### 本地化类型
+- `text` 或 `text(language)`：本地化字符串类型
+  - 示例：`text`、`text(zh)`、`text(en)`
+  - **TextId模式**：生成基于哈希的文本ID，运行时从翻译文件加载
+  - **后缀标识支持**：`"apple#company"` vs `"apple#fruit"` 产生不同翻译
+  - **多语言支持**：支持任意数量的目标语言
+  - **翻译文件生成**：自动生成翻译模板JSON文件
+  - **运行时切换**：支持动态语言切换，无需重新编译
+
 #### 类型修饰符
 - `#unique`：唯一性修饰符，确保该列中的所有数据都是唯一的
   - 示例：`int#unique`、`string#unique`
@@ -69,6 +78,7 @@
 | 第4列 | 输出文件名 | Config.cs |
 | 第5列 | 额外参数 | (预留) |
 | 第6列 | 多源文件 | npc_1.xlsx,npc_2.xlsx,npc_3.xlsx |
+| 第7列 | 本地化模式 | textid, direct, embedded (留空使用全局配置) |
 
 ### Dict模式工作表格式
 
@@ -491,6 +501,319 @@ both   | dict | npcs     | InfoNpc  |       | npc_1.xlsx,npc_2.xlsx,npc_3.xlsx
 - **唯一性高效验证**：使用HashSet进行O(1)重复检查
 - **错误快速定位**：精确显示问题文件和行号
 
+## 本地化系统
+
+### 概述
+
+本地化系统提供高效的多语言支持，采用**文本ID方式**。您只需在Excel中填写主要语言的文本，系统会自动生成文本ID，运行时从翻译文件中动态加载对应语言的翻译。
+
+### 核心优势
+
+- ✅ **简化Excel编辑**：Excel中只需填写主语言文本，无需复杂的多语言配置
+- ✅ **运行时翻译**：支持动态语言切换，无需重新编译代码
+- ✅ **独立翻译管理**：翻译人员可以独立处理JSON翻译文件
+- ✅ **基于哈希的文本ID**：一致性强、抗冲突的文本标识系统
+- ✅ **上下文消歧**：使用后缀标记支持同文本不同翻译
+- ✅ **优雅降级**：缺失翻译时的后备机制
+
+### 全局配置
+
+本地化设置在全局级别配置，确保所有导出的一致性：
+
+```csharp
+var globalConfig = new GlobalConfig
+{
+    SupportedLanguages = "en,zh,ja,fr",           // 支持的语言代码
+    DefaultLocalizationMode = LocalizationMode.TextId, // 默认本地化模式
+    PrimaryLanguage = "en",                       // 主语言（Excel中使用）
+    LocalizationOutputPath = "Localization"      // 翻译文件输出目录
+};
+```
+
+### 本地化模式
+
+- **TextId模式**（推荐）：生成文本ID，翻译在运行时加载
+- **Direct模式**：直接使用原始文本，不进行本地化
+- **Embedded模式**：传统的内嵌翻译模式（不推荐新项目使用）
+
+### 使用文本类型
+
+在Excel列类型定义中使用`text`类型：
+
+```excel
+// 列类型定义
+text           // 使用全局默认主语言
+text(zh)       // 指定中文为主语言
+text(en)       // 指定英文为主语言
+
+// Excel单元格数据（简单文本格式）
+"Hello World"
+"你好世界"
+
+// 上下文消歧（后缀标记）
+"apple"           // 将翻译为 "苹果"
+"apple#company"   // 将翻译为 "苹果公司"  
+"apple#fruit"     // 明确标识为水果（如需要区分）
+```
+
+### 基于哈希的文本ID系统
+
+系统为每个文本生成基于哈希的稳定ID：
+
+- **"Hello World"** → **T8B7C4D2F** (Hello World的哈希)
+- **"apple"** → **TA1B2C3D4** (apple的哈希)
+- **"apple#company"** → **T5E6F7A8B** (apple#company的哈希)
+
+这确保了：
+- ✅ **相同文本=相同ID**：相同文本在不同表格中共享翻译
+- ✅ **不同上下文=不同ID**：后缀标记创建独特翻译
+- ✅ **抗冲突性**：基于SHA-256的哈希防止ID冲突
+
+### Excel数据格式示例
+
+#### #Setting工作表配置
+```
+| Target | Mode | Mappings | FileName | ExtraParams | Sources | LocalizationMode |
+|--------|------|----------|----------|-------------|---------|------------------|
+| cs     | dict | Items    | Items.cs |             |         |                  |
+```
+
+**说明**: `LocalizationMode`列为可选，留空则使用全局默认模式。
+
+#### 数据工作表示例（Items）
+```
+| Description | Field Name | Type     | Target | Row 1 Data          | Row 2 Data            |
+|-------------|------------|----------|--------|---------------------|-----------------------|
+| Item ID     | id         | int      | cs     | 1                   | 2                     |
+| Item Name   | name       | text     | cs     | Sword               | Shield                |
+| Description | desc       | text     | cs     | A sharp blade       | Protective gear       |
+| Price       | price      | int      | cs     | 100                 | 150                   |
+```
+
+**关键特点**：Excel中只需直接填写主语言文本，无需复杂的JSON格式！
+
+### 生成的代码示例
+
+#### TextId模式输出（推荐）
+
+**生成的C#代码 (Items.cs):**
+```csharp
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using CSExcelConverter.Models;
+
+namespace GameConfig
+{
+    public static class Items
+    {
+        public static readonly Dictionary<int, Dictionary<string, object>> ITEMS = new()
+        {
+            [1] = new Dictionary<string, object>
+            {
+                ["name"] = "T8B7C4D2F",     // "Sword"的哈希ID
+                ["desc"] = "TA1B2C3D4",    // "A sharp blade"的哈希ID
+                ["price"] = 100,
+            },
+            [2] = new Dictionary<string, object>
+            {
+                ["name"] = "T5E6F7A8B",     // "Shield"的哈希ID
+                ["desc"] = "T9F8E7D6C",    // "Protective gear"的哈希ID
+                ["price"] = 150,
+            },
+        };
+
+        /// <summary>
+        /// 获取本地化文本，如果找不到翻译则返回文本ID
+        /// </summary>
+        public static string GetText(string textId, params object[] args)
+        {
+            return LocalizationService.Instance.GetText(textId, textId, args);
+        }
+
+        /// <summary>
+        /// 获取本地化文本，指定默认文本
+        /// </summary>
+        public static string GetText(string textId, string defaultText, params object[] args)
+        {
+            return LocalizationService.Instance.GetText(textId, defaultText, args);
+        }
+    }
+}
+```
+
+#### 生成的支持文件
+
+**TextIds.json**（文本ID映射表）:
+```json
+{
+    "GeneratedTime": "2025-09-06 20:30:00",
+    "TotalEntries": 4,
+    "Entries": [
+        {
+            "TextId": "T8B7C4D2F",
+            "OriginalText": "Sword",
+            "Context": "Items.name",
+            "SheetName": "Items",
+            "ColumnName": "name",
+            "RowIndex": 5
+        },
+        {
+            "TextId": "TA1B2C3D4", 
+            "OriginalText": "A sharp blade",
+            "Context": "Items.desc",
+            "SheetName": "Items",
+            "ColumnName": "desc", 
+            "RowIndex": 5
+        }
+        // ... 更多条目
+    ]
+}
+```
+
+**Translations_ZH.json**（翻译模板）:
+```json
+{
+    "$meta": {
+        "Language": "zh",
+        "GeneratedTime": "2025-09-06 20:30:00",
+        "TotalEntries": 4,
+        "Instructions": [
+            "请将右侧的原文翻译为对应的目标语言",
+            "保持占位符 {0}, {1} 等不变",
+            "如果不需要翻译某个条目，可以删除该行或设置为空字符串"
+        ]
+    },
+    "T8B7C4D2F": {
+        "original": "Sword",
+        "translation": "剑",
+        "context": "Items.name",
+        "note": "Row 5"
+    },
+    "TA1B2C3D4": {
+        "original": "A sharp blade",
+        "translation": "锋利的刀刃", 
+        "context": "Items.desc",
+        "note": "Row 5"
+    },
+    "T5E6F7A8B": {
+        "original": "apple#company",
+        "translation": "苹果公司",
+        "context": "Items.name (suffix: company)",
+        "note": "Row 6 - 上下文特定翻译"
+    }
+    // ... 更多翻译
+}
+```
+
+### 运行时使用
+
+#### 初始化设置
+```csharp
+using CSExcelConverter.Models;
+
+// 游戏启动时初始化本地化服务
+LocalizationService.Instance.Initialize(
+    localizationPath: "./Localization",  // 翻译文件目录
+    defaultLanguage: "en",               // 默认语言
+    fallbackLanguage: "en"               // 后备语言
+);
+
+// 动态切换语言
+LocalizationService.Instance.CurrentLanguage = "zh";
+```
+
+#### 游戏代码中使用
+```csharp
+// 方法1：使用生成的帮助方法
+var itemName = Items.GetText((string)Items.ITEMS[1]["name"]);
+
+// 方法2：直接使用LocalizationService
+var textId = (string)Items.ITEMS[1]["name"];
+var itemName = LocalizationService.Instance.GetText(textId, "Default Text");
+
+// 方法3：使用扩展方法
+var itemName = textId.Localize("Default Text");
+
+// 带格式参数
+var message = Items.GetText("ITEMS_LEVEL_UP_MSG", "Level Up!", playerLevel, newSkill);
+```
+
+#### 语言管理
+```csharp
+// 检查可用语言
+var languages = LocalizationService.Instance.SupportedLanguages;
+
+// 检查翻译是否存在
+bool hasTranslation = LocalizationService.Instance.HasTranslation("T8B7C4D2F", "zh");
+
+// 获取翻译统计
+var stats = LocalizationService.Instance.GetStats();
+Console.WriteLine($"总文本ID数量: {stats.TotalTextIds}");
+Console.WriteLine($"当前语言: {stats.CurrentLanguage}");
+
+// 重新加载翻译（开发时热重载很有用）
+LocalizationService.Instance.Reload("./Localization");
+```
+
+### 翻译工作流程
+
+1. **全局配置**：在全局配置中设定支持的语言
+   ```csharp
+   var globalConfig = new GlobalConfig
+   {
+       SupportedLanguages = "en,zh,ja,fr",
+       DefaultLocalizationMode = LocalizationMode.TextId,
+       PrimaryLanguage = "en"
+   };
+   ```
+
+2. **Excel设置**：在数据工作表中使用`text`类型列
+
+3. **生成代码**：运行CSExcelConverter生成C#代码和翻译模板
+
+4. **翻译**：将`Translations_*.json`文件发送给翻译人员
+
+5. **部署**：将完成的翻译文件包含在游戏构建中
+
+6. **运行时**：初始化LocalizationService并根据需要切换语言
+
+### 最佳实践
+
+1. **基于哈希的文本ID**：由文本内容生成，确保构建间的一致性
+2. **上下文消歧**：当同一文本需要不同翻译时使用后缀标记（`apple#company`）
+3. **共享翻译**：相同文本在不同表格中自动共享同一翻译
+4. **后缀使用示例**：
+   - `OK` vs `OK#button` vs `OK#dialog`
+   - `apple` vs `apple#fruit` vs `apple#company` 
+   - `close` vs `close#door` vs `close#application`
+5. **翻译管理**：基于哈希的ID保持稳定，便于翻译管理
+6. **性能**：哈希查找在运行时翻译查询中极其快速
+
+### 高级功能
+
+#### 自定义文本ID生成
+```csharp
+// TextIdManager支持自定义前缀和上下文处理
+var textId = textIdManager.GetOrCreateTextId(
+    originalText: "Hello World",
+    context: "MainMenu.Welcome",
+    sheetName: "UI", 
+    columnName: "text",
+    rowIndex: 10
+);
+```
+
+#### 翻译验证
+```csharp
+// 内置翻译完整性验证
+var validator = new TranslationValidator();
+var issues = validator.ValidateTranslations("./Localization", requiredLanguages);
+foreach (var issue in issues)
+{
+    Console.WriteLine($"缺失: {issue.TextId} 在 {issue.Language}");
+}
+```
+
 ### 列过滤
 在Excel第一行（说明行）以`#`开头的列将被自动跳过：
 ```
@@ -728,7 +1051,21 @@ result.AdditionalMembers.Add("}");
 
 ## 更新日志
 
-### v3.2 最新功能 - 引用类型系统
+### v3.3 最新功能 - 本地化系统
+- ✅ **本地化系统**：支持基于哈希TextId的多语言文本管理
+- ✅ **text类型支持**：`text` 和 `text(language)` 列类型用于本地化文本
+- ✅ **TextId模式**：生成基于哈希的文本ID，运行时动态加载翻译
+- ✅ **后缀消歧支持**：`"apple#company"` vs `"apple#fruit"` 支持上下文特定翻译
+- ✅ **全局本地化配置**：支持的语言、默认模式、主语言等全局设置
+- ✅ **翻译文件生成**：自动生成TextIds.json映射表和Translations_*.json翻译模板
+- ✅ **LocalizationService**：完整的运行时本地化服务，支持动态语言切换
+- ✅ **基于哈希的文本ID**：使用SHA-256确保ID一致性和抗冲突性
+- ✅ **TextIdManager**：高效的文本ID管理，支持冲突检测和统计
+- ✅ **多种本地化模式**：TextId（推荐）、Direct、Embedded模式支持
+- ✅ **简化Excel编辑**：Excel中只需填写主语言文本，无需复杂多语言配置
+- ✅ **翻译验证工具**：内置翻译完整性检查和统计功能
+
+### v3.2 功能 - 引用类型系统
 - ✅ **refer类型支持**：`refer(filename.sheetname.columnname)` 语法引用其他表格数据
 - ✅ **自动类型推断**：自动检测被引用列的实际数据类型（int/string/float等）
 - ✅ **引用验证**：导入时验证引用值的有效性，无效值立即报错并指明位置

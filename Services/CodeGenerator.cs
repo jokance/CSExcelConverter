@@ -6,43 +6,66 @@ namespace CSExcelConverter.Services
     public class CodeGenerator
     {
         private readonly PostProcessManager _postProcessManager;
+        private TextIdManager? _textIdManager;
 
         public CodeGenerator()
         {
             _postProcessManager = new PostProcessManager();
         }
+
+        public void SetTextIdManager(TextIdManager textIdManager)
+        {
+            _textIdManager = textIdManager;
+        }
         public void GenerateDictCode(string fileName, List<SheetMapping> mappings,
             Dictionary<string, List<DictColumn>> sheetColumns,
             Dictionary<string, List<Dictionary<string, object?>>> sheetData,
-            ExportTarget target, string outputPath, string clientDir = "client", string serverDir = "server")
+            ExportTarget target, string outputPath, string clientDir = "client", string serverDir = "server",
+            ExportConfig? config = null, GlobalConfig? globalConfig = null)
         {
             var clientCode = new StringBuilder();
             var serverCode = new StringBuilder();
 
             var className = GetClassNameFromFileName(fileName);
 
-            if (target == ExportTarget.Client || target == ExportTarget.Both)
+            // Determine localization mode (use config-specific or global default)
+            var localizationMode = config?.LocalizationMode ?? globalConfig?.DefaultLocalizationMode ?? LocalizationMode.Direct;
+            
+            // Check if localization is enabled
+            if (localizationMode == LocalizationMode.TextId && HasLocalizedColumns(sheetColumns))
             {
-                GenerateDictCodeForTarget(clientCode, mappings, sheetColumns, sheetData, ExportTarget.Client, className, fileName);
+                GenerateTextIdDictCode(fileName, mappings, sheetColumns, sheetData, target, outputPath, clientDir, serverDir, globalConfig);
             }
-
-            if (target == ExportTarget.Server || target == ExportTarget.Both)
+            else if (localizationMode == LocalizationMode.Embedded && HasLocalizedColumns(sheetColumns))
             {
-                GenerateDictCodeForTarget(serverCode, mappings, sheetColumns, sheetData, ExportTarget.Server, className, fileName);
+                GenerateEmbeddedLocalizedDictCode(fileName, mappings, sheetColumns, sheetData, target, outputPath, clientDir, serverDir, globalConfig);
             }
-
-            if (clientCode.Length > 0)
+            else
             {
-                var clientPath = Path.Combine(outputPath, clientDir, fileName);
-                Directory.CreateDirectory(Path.GetDirectoryName(clientPath)!);
-                File.WriteAllText(clientPath, clientCode.ToString());
-            }
+                // Standard non-localized export
+                if (target == ExportTarget.Client || target == ExportTarget.Both)
+                {
+                    GenerateDictCodeForTarget(clientCode, mappings, sheetColumns, sheetData, ExportTarget.Client, className, fileName);
+                }
 
-            if (serverCode.Length > 0)
-            {
-                var serverPath = Path.Combine(outputPath, serverDir, fileName);
-                Directory.CreateDirectory(Path.GetDirectoryName(serverPath)!);
-                File.WriteAllText(serverPath, serverCode.ToString());
+                if (target == ExportTarget.Server || target == ExportTarget.Both)
+                {
+                    GenerateDictCodeForTarget(serverCode, mappings, sheetColumns, sheetData, ExportTarget.Server, className, fileName);
+                }
+
+                if (clientCode.Length > 0)
+                {
+                    var clientPath = Path.Combine(outputPath, clientDir, fileName);
+                    Directory.CreateDirectory(Path.GetDirectoryName(clientPath)!);
+                    File.WriteAllText(clientPath, clientCode.ToString());
+                }
+
+                if (serverCode.Length > 0)
+                {
+                    var serverPath = Path.Combine(outputPath, serverDir, fileName);
+                    Directory.CreateDirectory(Path.GetDirectoryName(serverPath)!);
+                    File.WriteAllText(serverPath, serverCode.ToString());
+                }
             }
         }
 
@@ -793,6 +816,497 @@ namespace CSExcelConverter.Services
                 
                 code.AppendLine($"        public {modifier} {field.Type} {fieldName} = {formattedValue};");
             }
+        }
+
+        private bool HasLocalizedColumns(Dictionary<string, List<DictColumn>> sheetColumns)
+        {
+            return sheetColumns.Values.Any(columns => columns.Any(c => c.IsLocalized));
+        }
+
+        private void GenerateTextIdDictCode(string fileName, List<SheetMapping> mappings,
+            Dictionary<string, List<DictColumn>> sheetColumns,
+            Dictionary<string, List<Dictionary<string, object?>>> sheetData,
+            ExportTarget target, string outputPath, string clientDir, string serverDir, GlobalConfig? globalConfig)
+        {
+            var clientCode = new StringBuilder();
+            var serverCode = new StringBuilder();
+            var className = GetClassNameFromFileName(fileName);
+
+            if (target == ExportTarget.Client || target == ExportTarget.Both)
+            {
+                GenerateTextIdDictCodeForTarget(clientCode, mappings, sheetColumns, sheetData, ExportTarget.Client, className, fileName);
+            }
+
+            if (target == ExportTarget.Server || target == ExportTarget.Both)
+            {
+                GenerateTextIdDictCodeForTarget(serverCode, mappings, sheetColumns, sheetData, ExportTarget.Server, className, fileName);
+            }
+
+            if (clientCode.Length > 0)
+            {
+                var clientPath = Path.Combine(outputPath, clientDir, fileName);
+                Directory.CreateDirectory(Path.GetDirectoryName(clientPath)!);
+                File.WriteAllText(clientPath, clientCode.ToString());
+            }
+
+            if (serverCode.Length > 0)
+            {
+                var serverPath = Path.Combine(outputPath, serverDir, fileName);
+                Directory.CreateDirectory(Path.GetDirectoryName(serverPath)!);
+                File.WriteAllText(serverPath, serverCode.ToString());
+            }
+
+            // Generate localization files
+            GenerateLocalizationFiles(mappings, sheetColumns, sheetData, outputPath, globalConfig);
+        }
+
+        private void GenerateTextIdDictCodeForTarget(StringBuilder code, List<SheetMapping> mappings,
+            Dictionary<string, List<DictColumn>> sheetColumns,
+            Dictionary<string, List<Dictionary<string, object?>>> sheetData,
+            ExportTarget targetSide, string className, string fileName)
+        {
+            code.AppendLine("using System.Collections.Generic;");
+            code.AppendLine("using System.Collections.Immutable;");
+            code.AppendLine("using CSExcelConverter.Models;");
+            code.AppendLine();
+            code.AppendLine("namespace GameConfig");
+            code.AppendLine("{");
+            code.AppendLine($"    public static class {className}");
+            code.AppendLine("    {");
+
+            foreach (var mapping in mappings)
+            {
+                if (!sheetColumns.ContainsKey(mapping.SheetName) || !sheetData.ContainsKey(mapping.SheetName))
+                    continue;
+
+                var columns = sheetColumns[mapping.SheetName];
+                var data = sheetData[mapping.SheetName];
+                var variableName = mapping.VariableName ?? mapping.SheetName.ToUpper();
+
+                var filteredColumns = columns.Where(c => c.Target == targetSide || c.Target == ExportTarget.Both).ToList();
+
+                if (!filteredColumns.Any())
+                    continue;
+
+                var keyType = string.IsNullOrEmpty(columns[0].BaseType) ? columns[0].Type : columns[0].BaseType;
+                code.AppendLine($"        public static readonly Dictionary<{GetCSharpType(keyType)}, Dictionary<string, object>> {variableName} = new()");
+                code.AppendLine("        {");
+
+                foreach (var row in data)
+                {
+                    var keyValue = row[columns[0].Name];
+                    if (keyValue == null) continue;
+
+                    code.AppendLine($"            [{FormatValue(keyValue, keyType)}] = new Dictionary<string, object>");
+                    code.AppendLine("            {");
+
+                    foreach (var column in filteredColumns.Skip(1))
+                    {
+                        if (row.ContainsKey(column.Name))
+                        {
+                            var value = row[column.Name];
+                            if (!IsEmptyValue(value))
+                            {
+                                if (column.IsLocalized && value is string textValue)
+                                {
+                                    // Generate text ID for localized text
+                                    var textId = GenerateTextId(textValue, $"{mapping.SheetName}.{column.Name}", mapping.SheetName, column.Name, GetRowIndex(row, data));
+                                    code.AppendLine($"                [\"{column.Name}\"] = \"{textId}\", // {textValue}");
+                                }
+                                else
+                                {
+                                    code.AppendLine($"                [\"{column.Name}\"] = {FormatValue(value, column.BaseType)},");
+                                }
+                            }
+                        }
+                    }
+
+                    code.AppendLine("            },");
+                }
+
+                code.AppendLine("        };");
+                code.AppendLine();
+            }
+
+            // Add localization helper methods
+            code.AppendLine("        /// <summary>");
+            code.AppendLine("        /// 获取本地化文本，如果找不到翻译则返回文本ID");
+            code.AppendLine("        /// </summary>");
+            code.AppendLine("        public static string GetText(string textId, params object[] args)");
+            code.AppendLine("        {");
+            code.AppendLine("            return LocalizationService.Instance.GetText(textId, textId, args);");
+            code.AppendLine("        }");
+            code.AppendLine();
+
+            code.AppendLine("        /// <summary>");
+            code.AppendLine("        /// 获取本地化文本，指定默认文本");
+            code.AppendLine("        /// </summary>");
+            code.AppendLine("        public static string GetText(string textId, string defaultText, params object[] args)");
+            code.AppendLine("        {");
+            code.AppendLine("            return LocalizationService.Instance.GetText(textId, defaultText, args);");
+            code.AppendLine("        }");
+
+            code.AppendLine("    }");
+            code.AppendLine("}");
+        }
+
+        private string GenerateTextId(string originalText, string context, string sheetName, string columnName, int rowIndex)
+        {
+            if (_textIdManager == null)
+            {
+                // Fallback: create simple text ID if manager is not available
+                return $"{sheetName}_{columnName}_{rowIndex}".ToUpper();
+            }
+
+            return _textIdManager.GetOrCreateTextId(originalText, context, sheetName, columnName, rowIndex);
+        }
+
+        private int GetRowIndex(Dictionary<string, object?> row, List<Dictionary<string, object?>> allData)
+        {
+            return allData.IndexOf(row) + 5; // +5 because Excel data starts from row 5
+        }
+
+        private void GenerateLocalizationFiles(List<SheetMapping> mappings,
+            Dictionary<string, List<DictColumn>> sheetColumns,
+            Dictionary<string, List<Dictionary<string, object?>>> sheetData,
+            string outputPath, GlobalConfig? globalConfig)
+        {
+            if (_textIdManager == null || globalConfig == null)
+                return;
+
+            var supportedLanguages = globalConfig.GetSupportedLanguagesList();
+            if (!supportedLanguages.Any())
+                return;
+
+            // Export text ID mapping
+            _textIdManager.ExportTextIdMap();
+
+            // Generate translation templates for each language
+            foreach (var language in supportedLanguages)
+            {
+                _textIdManager.GenerateTranslationTemplate(language);
+            }
+
+            Console.WriteLine($"已生成 {supportedLanguages.Count} 个语言的翻译模板: {string.Join(", ", supportedLanguages)}");
+        }
+
+        private void GenerateEmbeddedLocalizedDictCode(string fileName, List<SheetMapping> mappings,
+            Dictionary<string, List<DictColumn>> sheetColumns,
+            Dictionary<string, List<Dictionary<string, object?>>> sheetData,
+            ExportTarget target, string outputPath, string clientDir, string serverDir, GlobalConfig? globalConfig)
+        {
+            if (globalConfig == null)
+                return;
+
+            var languages = globalConfig.GetSupportedLanguagesList();
+            var className = GetClassNameFromFileName(fileName);
+
+            // This method is for the old embedded localization mode
+            // For now, default to unified mode for embedded localization
+            GenerateUnifiedLocalizedCode(fileName, mappings, sheetColumns, sheetData, target, outputPath, clientDir, serverDir, className, languages);
+        }
+
+        private List<string> ParseLanguageList(string locales)
+        {
+            return locales.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                         .Select(l => l.Trim())
+                         .Where(l => !string.IsNullOrEmpty(l))
+                         .ToList();
+        }
+
+        private void GenerateUnifiedLocalizedCode(string fileName, List<SheetMapping> mappings,
+            Dictionary<string, List<DictColumn>> sheetColumns,
+            Dictionary<string, List<Dictionary<string, object?>>> sheetData,
+            ExportTarget target, string outputPath, string clientDir, string serverDir, 
+            string className, List<string> languages)
+        {
+            var clientCode = new StringBuilder();
+            var serverCode = new StringBuilder();
+
+            if (target == ExportTarget.Client || target == ExportTarget.Both)
+            {
+                GenerateLocalizedDictCodeForTarget(clientCode, mappings, sheetColumns, sheetData, ExportTarget.Client, className, fileName, languages, true);
+            }
+
+            if (target == ExportTarget.Server || target == ExportTarget.Both)
+            {
+                GenerateLocalizedDictCodeForTarget(serverCode, mappings, sheetColumns, sheetData, ExportTarget.Server, className, fileName, languages, true);
+            }
+
+            // Write unified files
+            if (clientCode.Length > 0)
+            {
+                var clientPath = Path.Combine(outputPath, clientDir, fileName);
+                Directory.CreateDirectory(Path.GetDirectoryName(clientPath)!);
+                File.WriteAllText(clientPath, clientCode.ToString());
+            }
+
+            if (serverCode.Length > 0)
+            {
+                var serverPath = Path.Combine(outputPath, serverDir, fileName);
+                Directory.CreateDirectory(Path.GetDirectoryName(serverPath)!);
+                File.WriteAllText(serverPath, serverCode.ToString());
+            }
+        }
+
+        private void GenerateSeparatedLocalizedCode(string fileName, List<SheetMapping> mappings,
+            Dictionary<string, List<DictColumn>> sheetColumns,
+            Dictionary<string, List<Dictionary<string, object?>>> sheetData,
+            ExportTarget target, string outputPath, string clientDir, string serverDir,
+            string className, List<string> languages)
+        {
+            // Generate separate file for each language
+            foreach (var language in languages)
+            {
+                var clientCode = new StringBuilder();
+                var serverCode = new StringBuilder();
+
+                if (target == ExportTarget.Client || target == ExportTarget.Both)
+                {
+                    GenerateLocalizedDictCodeForTarget(clientCode, mappings, sheetColumns, sheetData, ExportTarget.Client, $"{className}_{language.ToUpper()}", fileName, new List<string> { language }, false);
+                }
+
+                if (target == ExportTarget.Server || target == ExportTarget.Both)
+                {
+                    GenerateLocalizedDictCodeForTarget(serverCode, mappings, sheetColumns, sheetData, ExportTarget.Server, $"{className}_{language.ToUpper()}", fileName, new List<string> { language }, false);
+                }
+
+                var baseFileName = Path.GetFileNameWithoutExtension(fileName);
+                var extension = Path.GetExtension(fileName);
+                var localizedFileName = $"{baseFileName}_{language.ToUpper()}{extension}";
+
+                if (clientCode.Length > 0)
+                {
+                    var clientPath = Path.Combine(outputPath, clientDir, localizedFileName);
+                    Directory.CreateDirectory(Path.GetDirectoryName(clientPath)!);
+                    File.WriteAllText(clientPath, clientCode.ToString());
+                }
+
+                if (serverCode.Length > 0)
+                {
+                    var serverPath = Path.Combine(outputPath, serverDir, localizedFileName);
+                    Directory.CreateDirectory(Path.GetDirectoryName(serverPath)!);
+                    File.WriteAllText(serverPath, serverCode.ToString());
+                }
+            }
+        }
+
+        private void GenerateFallbackLocalizedCode(string fileName, List<SheetMapping> mappings,
+            Dictionary<string, List<DictColumn>> sheetColumns,
+            Dictionary<string, List<Dictionary<string, object?>>> sheetData,
+            ExportTarget target, string outputPath, string clientDir, string serverDir,
+            string className, List<string> languages)
+        {
+            var primaryLanguage = languages.First();
+            var fallbackLanguages = languages.Skip(1).ToList();
+
+            var clientCode = new StringBuilder();
+            var serverCode = new StringBuilder();
+
+            if (target == ExportTarget.Client || target == ExportTarget.Both)
+            {
+                GenerateFallbackLocalizedCodeForTarget(clientCode, mappings, sheetColumns, sheetData, ExportTarget.Client, className, fileName, primaryLanguage, fallbackLanguages);
+            }
+
+            if (target == ExportTarget.Server || target == ExportTarget.Both)
+            {
+                GenerateFallbackLocalizedCodeForTarget(serverCode, mappings, sheetColumns, sheetData, ExportTarget.Server, className, fileName, primaryLanguage, fallbackLanguages);
+            }
+
+            if (clientCode.Length > 0)
+            {
+                var clientPath = Path.Combine(outputPath, clientDir, fileName);
+                Directory.CreateDirectory(Path.GetDirectoryName(clientPath)!);
+                File.WriteAllText(clientPath, clientCode.ToString());
+            }
+
+            if (serverCode.Length > 0)
+            {
+                var serverPath = Path.Combine(outputPath, serverDir, fileName);
+                Directory.CreateDirectory(Path.GetDirectoryName(serverPath)!);
+                File.WriteAllText(serverPath, serverCode.ToString());
+            }
+        }
+
+        private void GenerateLocalizedDictCodeForTarget(StringBuilder code, List<SheetMapping> mappings,
+            Dictionary<string, List<DictColumn>> sheetColumns,
+            Dictionary<string, List<Dictionary<string, object?>>> sheetData,
+            ExportTarget targetSide, string className, string fileName, List<string> languages, bool includeAllLanguages)
+        {
+            code.AppendLine("using System.Collections.Generic;");
+            code.AppendLine("using System.Collections.Immutable;");
+            code.AppendLine();
+            code.AppendLine("namespace GameConfig");
+            code.AppendLine("{");
+            code.AppendLine($"    public static class {className}");
+            code.AppendLine("    {");
+
+            foreach (var mapping in mappings)
+            {
+                if (!sheetColumns.ContainsKey(mapping.SheetName) || !sheetData.ContainsKey(mapping.SheetName))
+                    continue;
+
+                var columns = sheetColumns[mapping.SheetName];
+                var data = sheetData[mapping.SheetName];
+                var variableName = mapping.VariableName ?? mapping.SheetName.ToUpper();
+
+                var filteredColumns = columns.Where(c => c.Target == targetSide || c.Target == ExportTarget.Both).ToList();
+
+                if (!filteredColumns.Any())
+                    continue;
+
+                var keyType = string.IsNullOrEmpty(columns[0].BaseType) ? columns[0].Type : columns[0].BaseType;
+                code.AppendLine($"        public static readonly Dictionary<{GetCSharpType(keyType)}, Dictionary<string, object>> {variableName} = new()");
+                code.AppendLine("        {");
+
+                foreach (var row in data)
+                {
+                    var keyValue = row[columns[0].Name];
+                    if (keyValue == null) continue;
+
+                    code.AppendLine($"            [{FormatValue(keyValue, keyType)}] = new Dictionary<string, object>");
+                    code.AppendLine("            {");
+
+                    foreach (var column in filteredColumns.Skip(1))
+                    {
+                        if (row.ContainsKey(column.Name))
+                        {
+                            var value = row[column.Name];
+                            if (!IsEmptyValue(value))
+                            {
+                                if (column.IsLocalized && value is Dictionary<string, string> localizedValue)
+                                {
+                                    if (includeAllLanguages)
+                                    {
+                                        code.AppendLine($"                [\"{column.Name}\"] = {FormatLocalizedValue(localizedValue, languages)},");
+                                    }
+                                    else
+                                    {
+                                        var singleLanguage = languages.First();
+                                        var text = localizedValue.GetValueOrDefault(singleLanguage, "");
+                                        code.AppendLine($"                [\"{column.Name}\"] = \"{text}\",");
+                                    }
+                                }
+                                else
+                                {
+                                    code.AppendLine($"                [\"{column.Name}\"] = {FormatValue(value, column.BaseType)},");
+                                }
+                            }
+                        }
+                    }
+
+                    code.AppendLine("            },");
+                }
+
+                code.AppendLine("        };");
+                code.AppendLine();
+            }
+
+            code.AppendLine("    }");
+            code.AppendLine("}");
+        }
+
+        private void GenerateFallbackLocalizedCodeForTarget(StringBuilder code, List<SheetMapping> mappings,
+            Dictionary<string, List<DictColumn>> sheetColumns,
+            Dictionary<string, List<Dictionary<string, object?>>> sheetData,
+            ExportTarget targetSide, string className, string fileName, string primaryLanguage, List<string> fallbackLanguages)
+        {
+            code.AppendLine("using System.Collections.Generic;");
+            code.AppendLine("using System.Collections.Immutable;");
+            code.AppendLine();
+            code.AppendLine("namespace GameConfig");
+            code.AppendLine("{");
+            code.AppendLine($"    public static class {className}");
+            code.AppendLine("    {");
+            code.AppendLine($"        public const string PRIMARY_LANGUAGE = \"{primaryLanguage}\";");
+            code.AppendLine($"        public static readonly ImmutableArray<string> FALLBACK_LANGUAGES = ImmutableArray.Create({string.Join(", ", fallbackLanguages.Select(l => $"\"{l}\""))});");
+            code.AppendLine();
+
+            // Add helper method for getting localized text
+            code.AppendLine("        public static string GetLocalizedText(Dictionary<string, string> localizedData, string? preferredLanguage = null)");
+            code.AppendLine("        {");
+            code.AppendLine("            var language = preferredLanguage ?? PRIMARY_LANGUAGE;");
+            code.AppendLine("            if (localizedData.TryGetValue(language, out var text) && !string.IsNullOrEmpty(text))");
+            code.AppendLine("                return text;");
+            code.AppendLine();
+            code.AppendLine("            foreach (var fallbackLang in FALLBACK_LANGUAGES)");
+            code.AppendLine("            {");
+            code.AppendLine("                if (localizedData.TryGetValue(fallbackLang, out var fallbackText) && !string.IsNullOrEmpty(fallbackText))");
+            code.AppendLine("                    return fallbackText;");
+            code.AppendLine("            }");
+            code.AppendLine();
+            code.AppendLine("            return localizedData.Values.FirstOrDefault(v => !string.IsNullOrEmpty(v)) ?? \"\";");
+            code.AppendLine("        }");
+            code.AppendLine();
+
+            // Generate data with localized dictionaries
+            foreach (var mapping in mappings)
+            {
+                if (!sheetColumns.ContainsKey(mapping.SheetName) || !sheetData.ContainsKey(mapping.SheetName))
+                    continue;
+
+                var columns = sheetColumns[mapping.SheetName];
+                var data = sheetData[mapping.SheetName];
+                var variableName = mapping.VariableName ?? mapping.SheetName.ToUpper();
+
+                var filteredColumns = columns.Where(c => c.Target == targetSide || c.Target == ExportTarget.Both).ToList();
+
+                if (!filteredColumns.Any())
+                    continue;
+
+                var keyType = string.IsNullOrEmpty(columns[0].BaseType) ? columns[0].Type : columns[0].BaseType;
+                code.AppendLine($"        public static readonly Dictionary<{GetCSharpType(keyType)}, Dictionary<string, object>> {variableName} = new()");
+                code.AppendLine("        {");
+
+                foreach (var row in data)
+                {
+                    var keyValue = row[columns[0].Name];
+                    if (keyValue == null) continue;
+
+                    code.AppendLine($"            [{FormatValue(keyValue, keyType)}] = new Dictionary<string, object>");
+                    code.AppendLine("            {");
+
+                    foreach (var column in filteredColumns.Skip(1))
+                    {
+                        if (row.ContainsKey(column.Name))
+                        {
+                            var value = row[column.Name];
+                            if (!IsEmptyValue(value))
+                            {
+                                if (column.IsLocalized && value is Dictionary<string, string> localizedValue)
+                                {
+                                    code.AppendLine($"                [\"{column.Name}\"] = {FormatLocalizedValue(localizedValue, new List<string> { primaryLanguage }.Concat(fallbackLanguages).ToList())},");
+                                }
+                                else
+                                {
+                                    code.AppendLine($"                [\"{column.Name}\"] = {FormatValue(value, column.BaseType)},");
+                                }
+                            }
+                        }
+                    }
+
+                    code.AppendLine("            },");
+                }
+
+                code.AppendLine("        };");
+                code.AppendLine();
+            }
+
+            code.AppendLine("    }");
+            code.AppendLine("}");
+        }
+
+        private string FormatLocalizedValue(Dictionary<string, string> localizedValue, List<string> languages)
+        {
+            var pairs = new List<string>();
+            foreach (var lang in languages)
+            {
+                if (localizedValue.TryGetValue(lang, out var text) && !string.IsNullOrEmpty(text))
+                {
+                    pairs.Add($"[\"{lang}\"] = \"{text}\"");
+                }
+            }
+            return $"new Dictionary<string, string> {{ {string.Join(", ", pairs)} }}";
         }
     }
 }

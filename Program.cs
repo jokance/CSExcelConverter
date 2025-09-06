@@ -23,7 +23,13 @@ namespace CSExcelConverter
             while (true)
             {
                 ShowMenu();
-                var input = Console.ReadLine()?.Trim();
+                var input = Console.ReadLine();
+                if (input == null) // 检测stdin是否已关闭
+                {
+                    Console.WriteLine("输入流已关闭，退出程序。");
+                    return;
+                }
+                input = input.Trim();
 
                 switch (input)
                 {
@@ -36,6 +42,10 @@ namespace CSExcelConverter
                     case "3":
                         ProcessDirectory();
                         break;
+                    case "t":
+                    case "T":
+                        TestHashCollision.RunTest();
+                        break;
                     case "q":
                     case "Q":
                         Console.WriteLine("退出程序。");
@@ -47,7 +57,12 @@ namespace CSExcelConverter
                 
                 Console.WriteLine();
                 Console.WriteLine("按Enter键继续...");
-                Console.ReadLine();
+                var continueInput = Console.ReadLine();
+                if (continueInput == null) // 检测stdin是否已关闭
+                {
+                    Console.WriteLine("输入流已关闭，退出程序。");
+                    return;
+                }
                 Console.Clear();
             }
         }
@@ -58,8 +73,9 @@ namespace CSExcelConverter
             Console.WriteLine("1. 处理单个Excel文件");
             Console.WriteLine("2. 处理多个Excel文件");
             Console.WriteLine("3. 处理目录中的所有Excel文件");
+            Console.WriteLine("T. 测试hash冲突检测");
             Console.WriteLine("Q. 退出");
-            Console.Write("请输入选择 (1-3, Q): ");
+            Console.Write("请输入选择 (1-3, T, Q): ");
         }
 
         private static void ProcessSingleFile()
